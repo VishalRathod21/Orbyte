@@ -1,0 +1,59 @@
+"""Pure-ASGI request context middleware (no BaseHTTPMiddleware: keeps streaming/SSE intact)."""
+
+from __future__ import annotations
+
+import re
+import time
+import uuid
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from nexus.core.logging import bind_context, clear_context, get_logger
+
+REQUEST_ID_HEADER = "x-request-id"
+_VALID_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_QUIET_PATHS = frozenset({"/healthz", "/readyz"})
+log = get_logger("nexus.access")
+
+
+class RequestContextMiddleware:
+    """Assigns/propagates X-Request-ID, binds it to the logging context, logs one access line."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        incoming = dict(scope["headers"]).get(REQUEST_ID_HEADER.encode(), b"").decode("latin-1")
+        # Accept a client-supplied id only if it's well-formed (prevents log injection).
+        request_id = incoming if _VALID_REQUEST_ID.match(incoming) else uuid.uuid4().hex
+        status_code = 500
+        start = time.perf_counter()
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                headers = list(message.get("headers", []))
+                headers.append((REQUEST_ID_HEADER.encode(), request_id.encode()))
+                message["headers"] = headers
+            await send(message)
+
+        clear_context()
+        bind_context(request_id=request_id)
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            path = scope.get("path", "")
+            if path not in _QUIET_PATHS or status_code >= 400:
+                log.info(
+                    "http_request",
+                    method=scope.get("method"),
+                    path=path,
+                    status=status_code,
+                    duration_ms=round((time.perf_counter() - start) * 1000, 2),
+                )
+            clear_context()

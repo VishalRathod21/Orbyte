@@ -1,0 +1,10 @@
+# Normalize line endings; shell scripts and container files must stay LF (they run in Linux containers).
+* text=auto eol=lf
+*.sh text eol=lf
+*.sql text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.pdf binary

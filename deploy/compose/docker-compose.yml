@@ -1,0 +1,205 @@
+# Nexus AI — local development & initial deployment.
+#
+# Run from the repository root (variables come from ./.env, see .env.example):
+#   docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile infra up -d
+#   docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app up -d --build
+#
+# Profiles:
+#   infra  postgres+pgvector, redis, rabbitmq, seaweedfs (S3) + bucket init          (~0.8 GB)
+#   app    infra + migrate (one-off job) + api + worker + beat                        (~2 GB)
+# Later milestones add: web (M8), observability (M4), ollama (M2, opt-in).
+#
+# Every host port binds to 127.0.0.1 only and is configurable (NEXUS_HOST_*_PORT).
+
+name: nexus
+
+# Container settings use dedicated NEXUS_CONTAINER_* inputs so the host-run NEXUS_* values in .env
+# (localhost URLs, console logs) never leak into containers. Containers always log JSON.
+x-app-env: &app-env
+  NEXUS_ENV: ${NEXUS_CONTAINER_ENV:-local}
+  NEXUS_LOG_LEVEL: ${NEXUS_CONTAINER_LOG_LEVEL:-INFO}
+  NEXUS_LOG_FORMAT: json
+  NEXUS_DATABASE_URL: postgresql+asyncpg://nexus_app:${NEXUS_DB_APP_PASSWORD:?}@postgres:5432/nexus
+  NEXUS_REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+  NEXUS_CELERY_BROKER_URL: amqp://nexus:${RABBITMQ_PASSWORD:?}@rabbitmq:5672//
+  NEXUS_CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?}@redis:6379/1
+  NEXUS_S3_ENDPOINT_URL: http://seaweedfs:8333
+  NEXUS_S3_PUBLIC_ENDPOINT_URL: http://localhost:${NEXUS_HOST_S3_PORT:-8333}
+  NEXUS_S3_BUCKET: ${NEXUS_S3_BUCKET:-nexus-local}
+  NEXUS_S3_REGION: us-east-1
+  NEXUS_S3_ACCESS_KEY_ID: ${S3_APP_ACCESS_KEY:?}
+  NEXUS_S3_SECRET_ACCESS_KEY: ${S3_APP_SECRET_KEY:?}
+
+x-backend: &backend
+  image: nexus-backend:${NEXUS_IMAGE_TAG:-dev}
+  build:
+    context: ../../backend
+    dockerfile: ../deploy/docker/backend.Dockerfile
+  profiles: [app]
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  # ------------------------------------------------------------------ infra
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg16
+    profiles: [infra, app]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?}
+      POSTGRES_DB: nexus
+      NEXUS_DB_OWNER_PASSWORD: ${NEXUS_DB_OWNER_PASSWORD:?}
+      NEXUS_DB_APP_PASSWORD: ${NEXUS_DB_APP_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ../postgres/bootstrap.sql:/nexus/bootstrap.sql:ro
+    ports: ["127.0.0.1:${NEXUS_HOST_POSTGRES_PORT:-5432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nexus"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 1g
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    profiles: [infra, app]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    # Ephemeral by design (not a source of truth): no persistence; only keys with a TTL are evicted.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --save '' --appendonly no --maxmemory 256mb --maxmemory-policy volatile-lru"]
+    ports: ["127.0.0.1:${NEXUS_HOST_REDIS_PORT:-6379}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 320m
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.0-management-alpine
+    profiles: [infra, app]
+    environment:
+      RABBITMQ_DEFAULT_USER: nexus
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:${NEXUS_HOST_AMQP_PORT:-5672}:5672"
+      - "127.0.0.1:${NEXUS_HOST_RABBITMQ_UI_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    mem_limit: 512m
+    restart: unless-stopped
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.50
+    profiles: [infra, app]
+    entrypoint: ["/bin/sh", "/nexus/entrypoint.sh"]
+    environment:
+      S3_ADMIN_ACCESS_KEY: ${S3_ADMIN_ACCESS_KEY:?}
+      S3_ADMIN_SECRET_KEY: ${S3_ADMIN_SECRET_KEY:?}
+      S3_APP_ACCESS_KEY: ${S3_APP_ACCESS_KEY:?}
+      S3_APP_SECRET_KEY: ${S3_APP_SECRET_KEY:?}
+      NEXUS_S3_BUCKET: ${NEXUS_S3_BUCKET:-nexus-local}
+    volumes:
+      - seaweedfs:/data
+      - ./seaweedfs/entrypoint.sh:/nexus/entrypoint.sh:ro
+    ports: ["127.0.0.1:${NEXUS_HOST_S3_PORT:-8333}:8333"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 512m
+    restart: unless-stopped
+
+  seaweedfs-init:
+    image: chrislusf/seaweedfs:4.50
+    profiles: [infra, app]
+    entrypoint: ["/bin/sh", "/nexus/init-bucket.sh"]
+    environment:
+      NEXUS_S3_BUCKET: ${NEXUS_S3_BUCKET:-nexus-local}
+    volumes:
+      - ./seaweedfs/init-bucket.sh:/nexus/init-bucket.sh:ro
+    depends_on:
+      seaweedfs: { condition: service_healthy }
+    restart: "no"
+
+  # ------------------------------------------------------------------ app
+  migrate:
+    <<: *backend
+    command: ["migrate"]
+    environment:
+      NEXUS_LOG_LEVEL: ${NEXUS_CONTAINER_LOG_LEVEL:-INFO}
+      NEXUS_LOG_FORMAT: json
+      NEXUS_DATABASE_MIGRATION_URL: postgresql+asyncpg://nexus_owner:${NEXUS_DB_OWNER_PASSWORD:?}@postgres:5432/nexus
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: ["api"]
+    environment:
+      <<: *app-env
+      NEXUS_API_HOST: 0.0.0.0
+      NEXUS_API_PORT: "8000"
+    ports: ["127.0.0.1:${NEXUS_HOST_API_PORT:-8080}:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    stop_grace_period: 30s
+    mem_limit: 512m
+
+  worker:
+    <<: *backend
+    command: ["worker", "--concurrency=${NEXUS_WORKER_CONCURRENCY:-4}", "--queues=default,ingest,agents,evals"]
+    environment:
+      <<: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    # Warm shutdown: finish (or re-queue, via acks_late) in-flight tasks.
+    stop_grace_period: 60s
+    mem_limit: 1g
+
+  beat:
+    <<: *backend
+    # Singleton scheduler. Schedule state goes to tmpfs (root filesystem is read-only).
+    command: ["beat", "--schedule=/tmp/celerybeat-schedule"]
+    environment:
+      <<: *app-env
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    mem_limit: 256m
+
+volumes:
+  pgdata:
+  rabbitmq:
+  seaweedfs:

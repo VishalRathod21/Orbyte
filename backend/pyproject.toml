@@ -1,0 +1,145 @@
+[project]
+name = "nexus-ai"
+version = "0.1.0"
+description = "Nexus AI — Enterprise AI Operations & Workflow Platform (backend)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+# Direct dependencies use compatible ranges (major-version caps); exact versions are pinned in uv.lock.
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.32,<1",
+  "pydantic>=2.9,<3",
+  "pydantic-settings>=2.6,<3",
+  "sqlalchemy[asyncio]>=2.0.36,<2.1",
+  "asyncpg>=0.30,<1",
+  "alembic>=1.14,<2",
+  "redis>=5.2,<7",
+  "celery>=5.4,<6",
+  "aioboto3>=13.2,<16",
+  "structlog>=24.4,<26",
+]
+
+[project.scripts]
+nexus = "nexus.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3,<9",
+  "pytest-asyncio>=0.24,<2",
+  "pytest-cov>=6,<8",
+  "httpx>=0.27,<1",
+  "testcontainers[postgres,redis,rabbitmq,minio]>=4.8,<5",
+  "ruff>=0.8,<1",
+  "mypy>=1.13,<2",
+  "import-linter>=2.1,<3",
+  "pre-commit>=4,<5",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nexus"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F", "I", "B", "UP", "N", "S", "ASYNC", "C4", "SIM", "RUF", "PT", "PL", "T20", "TID",
+]
+ignore = [
+  "PLR0913",  # too many arguments: explicit DI constructors are fine
+  "PLR2004",  # magic values in comparisons
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S608", "PLR2004", "PLC0415"]
+"migrations/**" = ["N999"]
+# Role-specific imports are deferred on purpose: `nexus api` must not import Celery, etc.
+"src/nexus/cli.py" = ["PLC0415"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+# kombu/celery are only partially annotated; allow calling their untyped functions.
+untyped_calls_exclude = ["kombu", "celery"]
+
+[[tool.mypy.overrides]]
+module = [
+  "celery.*", "aioboto3.*", "aiobotocore.*", "botocore.*", "boto3.*", "asyncpg.*",
+  "testcontainers.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["kombu", "kombu.*"]
+implicit_reexport = true
+
+[[tool.mypy.overrides]]
+# Celery signal `.connect` decorators are untyped.
+module = ["nexus.worker", "tests.*"]
+disallow_untyped_decorators = false
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "integration: requires Docker (Testcontainers: Postgres/pgvector, Redis, RabbitMQ, MinIO)",
+]
+filterwarnings = [
+  "error::pytest.PytestUnraisableExceptionWarning",
+  # Starlette's TestClient now recommends a different HTTP client package; tracked as a known
+  # item (see docs). Scoped to this exact message so other deprecations still surface.
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+  # Emitted by testcontainers about its *own* built-in modules; our code uses wait strategies.
+  "ignore:The @wait_container_is_ready decorator is deprecated:DeprecationWarning",
+  "ignore:BlockingConnection is deprecated:DeprecationWarning:testcontainers.*",
+]
+
+[tool.coverage.run]
+source = ["nexus"]
+branch = true
+
+# ---------------------------------------------------------------- import-linter
+[tool.importlinter]
+root_package = "nexus"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture: entrypoints -> modules -> core"
+type = "layers"
+layers = [
+  "nexus.cli",
+  "nexus.main | nexus.worker",
+  "nexus.api | nexus.tasks",
+  "nexus.modules",
+  "nexus.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Core is framework-agnostic shared kernel (no web/worker framework imports)"
+type = "forbidden"
+source_modules = ["nexus.core"]
+forbidden_modules = ["fastapi", "starlette", "celery"]
+allow_indirect_imports = true
+
+# M1+: add an `independence` contract over nexus.modules.* once the first modules exist.
