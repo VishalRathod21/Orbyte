@@ -1,6 +1,6 @@
 # Nexus AI — Implementation Plan & System Architecture
 
-> Status: **v1.2 — M0 (Foundations) implemented.** v1.2 amends decision #7 (local object store: SeaweedFS instead of MinIO; see §0.1 and ADR-0007).
+> Status: **v1.3 — M0 complete (commit `fcba74a`); M1 design approved (§18), implementation pending approval of the revised plan.** v1.2 amended decision #7 (SeaweedFS instead of MinIO, ADR-0007). v1.3 adds the binding M1 design in §18 (ADR-0011/0012/0013).
 
 ---
 
@@ -172,22 +172,22 @@ All modules live in `backend/src/nexus/modules/<name>/`. Each exposes a **public
     USING (tenant_id = current_setting('app.tenant_id')::uuid)
     WITH CHECK (tenant_id = current_setting('app.tenant_id')::uuid);
   ```
-- Each request/task opens a transaction and runs `SET LOCAL app.tenant_id = :tid`. If unset, `current_setting` errors → queries fail closed.
+- Each request/task opens a transaction and sets `app.tenant_id` transaction-locally (`set_config(..., true)` with bind parameters). If it is unset, helper functions return NULL, so queries return **zero rows** and writes fail `WITH CHECK` (fail closed). Pre-authentication lookups use separate, read-only capability settings. Details: §18.2–18.5 and ADR-0011.
 - App connects as `nexus_app` role (no `BYPASSRLS`, not table owner). Migrations run as a separate `nexus_owner` role. A narrow `nexus_admin` path (platform operators) is explicit and audited.
 - Application code *also* filters by tenant (defence in depth; also lets the planner use composite indexes `(tenant_id, …)`).
 - Celery tasks always receive `tenant_id` and set the context before touching data; a decorator `@tenant_task` enforces this.
 - Redis keys, cache keys, Langfuse metadata and file storage paths are all namespaced by `tenant_id`.
 
 ### 3.2 Authentication
-- **Users:** email + password (Argon2id), short-lived access JWT (15 min, signed with rotating asymmetric keys, `kid` header) + opaque refresh token (hashed in DB, rotated on use, reuse detection revokes the family). Refresh token in `HttpOnly; Secure; SameSite=Strict` cookie for the web console.
+- **Users:** email + password (Argon2id), short-lived access JWT (15 min, signed with rotating asymmetric keys, `kid` header) + opaque refresh token (hashed in DB, rotated on use, reuse detection revokes the family). Refresh token **only** in an `HttpOnly; Secure; SameSite=Strict` cookie, with refresh and logout protected by a signed double-submit CSRF token (§18.6, ADR-0012).
 - **Machine clients:** API keys `nx_live_<prefix>_<secret>`; only a SHA-256 hash + prefix stored; scoped to tenant + role + optional expiry.
 - **Stretch:** Google and Microsoft (Entra ID) enterprise SSO via OIDC, per tenant. The MVP schema avoids blocking it: `users.password_hash` is nullable, and a future `user_identities(user_id, provider, subject, tenant_id)` table + `identity_providers(tenant_id, provider, client_id, encrypted_secret, allowed_domains)` can be added without changing existing tables.
 - A user may belong to multiple tenants; the active tenant is selected at token issuance (`tid` claim) — never taken from a client-supplied header alone.
 
 ### 3.3 RBAC
-- System roles per tenant: `owner`, `admin`, `developer`, `member`, `viewer`, `approver` (approver composable with others). Custom roles later.
+- System roles per tenant: `owner`, `admin`, `developer`, `member`, `viewer`, `approver`. **One role per membership** in M1; `approver` is a separate role (decision D2). Combinable and custom roles come later.
 - Permissions are strings, e.g. `documents:write`, `agents:run`, `approvals:decide`, `billing:read`, `tools:manage`, `gateway:configure`.
-- Enforced via FastAPI dependency: `Depends(require("agents:run"))`. Permissions resolved once per request and cached in Redis (short TTL, invalidated on role change).
+- Enforced via FastAPI dependency: `Depends(require("agents:run"))`. Permissions are resolved from the database **on every request** (one indexed query), so revocation takes effect immediately. The Redis permission cache is deferred to M9 (decision D4, §18.1).
 - **Document-level ACL** in knowledge: collections have visibility (`tenant`, `restricted`) + allowed role/group list; retrieval filters chunks by the caller's principal *inside the SQL query* (never post-filter in Python after the LLM sees it).
 
 ---
@@ -197,6 +197,8 @@ All modules live in `backend/src/nexus/modules/<name>/`. Each exposes a **public
 Conventions: UUIDv7 primary keys (time-ordered, index-friendly), `tenant_id uuid not null` on all tenant tables, `created_at/updated_at timestamptz`, soft delete only where business-required (`deleted_at`), JSONB for extensible `metadata`.
 
 ### 4.1 Identity
+> Superseded in detail by §18.4: adds `auth_sessions` and `invitations`, `UNIQUE NULLS NOT DISTINCT` on roles, composite FKs, and the audit_log changes.
+
 ```
 tenants(id, slug UNIQUE, name, plan, status, settings jsonb, created_at)
 users(id, email UNIQUE citext, password_hash NULL (SSO-ready), full_name, is_platform_admin, status, created_at, last_login_at)
@@ -551,7 +553,7 @@ Each milestone ends with a working, demoable, tested increment.
 | # | Milestone | Scope | Exit criteria |
 |---|---|---|---|
 | **M0** | Foundations | git init, monorepo layout, `uv` project, FastAPI skeleton (app factory, role-based entrypoint), pydantic-settings config + `.env.example`, structured JSON logging, Docker Compose with profiles (`infra`: Postgres+pgvector, Redis, RabbitMQ, SeaweedFS + bucket init; `app`), Alembic baseline + DB roles (`nexus_owner`, `nexus_app`), Celery skeleton with queues + a ping task, `ObjectStorage` interface + S3 impl with SeaweedFS integration test, `/healthz` `/readyz`, graceful shutdown, pre-commit (ruff, mypy), import-linter contract, GitHub Actions CI (lint, type, unit + integration via Testcontainers), ADRs. | `make up` boots `infra`+`app`; CI green; `/readyz` checks DB, Redis, broker; ping task round-trips; object put/get works against SeaweedFS. |
-| **M1** | Identity, tenancy & RBAC | Tenants, users, memberships, roles/permissions, login/refresh/logout, API keys, RLS on all tables, tenant context middleware & `@tenant_task`, audit log, isolation test harness. | Isolation suite passes; RBAC enforced on all routes; refresh token reuse detection tested. |
+| **M1** | Identity, tenancy, RBAC, RLS, audit (design: §18) | Tenants, users, memberships, system roles and permissions, signup (flagged)/login/refresh/logout/switch-tenant, invitations, API keys (restricted), sessions with refresh rotation and reuse detection, signed double-submit CSRF, fail-closed rate limiting, RLS with FORCE on all tables, `scoped_session` / pre-auth sessions plus runtime guard, `tenant_task`, append-only audit log with transactional guarantees, CLI bootstrap and key tooling. | Isolation suite passes (API + direct `nexus_app` + catalog check); RBAC matrix enforced on all routes; refresh reuse revokes the session; revocation is immediate; audit atomicity proven; M0 suite still green. |
 | **M2** | LLM gateway v1 | `ProviderAdapter` abstraction, OpenAI + Anthropic adapters (Ollama behind `ENABLE_OLLAMA`), provider credentials (encrypted), model deployments, seeded policies (`chat-default`, `chat-fast`, `embed-default`), retries + capability-aware fallback + circuit breaker, usage ledger + cost, budgets, exact cache, OpenAI-compatible endpoint, fake provider + fake embedder for tests. | Fault-injection tests prove OpenAI→Anthropic fallback/circuit breaker; cost per request recorded; budget block works; live smoke passes for both providers. |
 | **M3** | Knowledge & hybrid RAG | `embedding_spaces` registry, collections, upload to object storage, async ingestion pipeline, parsing, chunking, embeddings (`text-embedding-3-small`, 1536-d) via gateway, pgvector HNSW + FTS, RRF fusion, pluggable reranker (default none), ACL filtering, lexical-only degraded mode, `/search`, RAG chat with citations (SSE). | Retrieval golden set: hybrid beats dense-only & lexical-only on Recall@10; ingestion resumable after failure; degraded mode tested. |
 | **M4** | Observability baseline | OTel traces across API→Celery→gateway, Prometheus metrics, Grafana + Tempo (`observability` profile), Langfuse Cloud export with redaction + per-tenant content mode, `/v1/observability/summary`. *(Pulled early so later milestones are debuggable.)* | Single trace for a chat request across processes; dashboards show cost/latency per tenant & model; app runs normally with Langfuse unreachable. |
@@ -628,3 +630,512 @@ Environment check (2026-11-21, this machine):
 | GitHub remote | Needed for CI to run on GitHub; CI config can be authored before the remote exists. |
 
 **M0 is ready to begin** once approved. The only blocking prerequisite is installing `uv` (can be done as the first M0 step with your permission).
+
+> **Update:** M0 was completed and committed (`fcba74a`). This section is kept as the historical
+> readiness record.
+
+---
+
+## 18. M1 Detailed Design: Identity, Multi-Tenancy, RBAC, RLS, Audit (approved 2026-11-21)
+
+This section is the binding design for M1. Where it refines earlier sections (§3, §4.1, §4.5, §5),
+this section wins. Rationale is recorded in ADR-0011 (tenant context and RLS), ADR-0012 (tokens,
+sessions, CSRF and API keys) and ADR-0013 (audit reliability).
+
+### 18.1 Approved decisions
+
+| # | Decision |
+|---|---|
+| D1 | Pre-authentication lookups use **narrowly scoped, read-only RLS capability policies**. There is **no `BYPASSRLS` role**, and the M0 database roles are unchanged. *Amendment (approved 2026-11-21, security fix found in step 2):* `bootstrap.sql` no longer grants on *existing* tables or sequences when re-run (its blanket `GRANT … ON ALL TABLES` silently undid migration least-privilege grants). Regression-tested. |
+| D2 | **One role per membership.** `approver` is a separate system role (read permissions plus `approvals:decide`). Combinable roles are deferred. |
+| D3 | Onboarding via **self-signup** (`NEXUS_SIGNUP_ENABLED`, **default `false` everywhere**, explicitly enabled in local `.env`), **invitations** (one-time token returned once to the inviter; no email delivery in M1) and the **CLI** (`nexus bootstrap-tenant`). |
+| D4 | **Authorization is checked against the database on every request** (session, user, tenant, membership and role permissions in one indexed query). No Redis permission cache in M1; it is deferred to M9. |
+| D5 | New tables `auth_sessions` and `invitations`. `audit_log.tenant_id` is nullable, and `outcome` and `request_id` are added. UUIDv7 keys come from a **pinned, maintained** library (`uuid-utils`, exact version locked in `uv.lock`). |
+| D6 | The refresh token lives only in an **HttpOnly, Secure, SameSite=Strict** cookie. Refresh and logout are protected by a **signed double-submit CSRF token** (§18.6). Reuse detection is strict, with no grace window. |
+| D7 | **Ed25519 (EdDSA) JWT** access tokens, a JWKS endpoint, and key rotation via a list of previous public keys (§18.9). |
+| D8 | **API keys in M1**, with restricted roles and permissions (§18.7). |
+| D9 | **Fail-closed rate limiting.** If Redis is unavailable, rate-limited endpoints return **503** (`Retry-After`) instead of allowing unthrottled attempts. |
+
+### 18.2 Tenant context: the only way to touch the database
+
+- `nexus.core.tenancy` is the **only** database entry point for application code. It offers two
+  context managers:
+
+  | Function | Purpose |
+  |---|---|
+  | `scoped_session(ctx: TenantContext)` | Opens a read-write transaction and calls `set_config('app.tenant_id', $1, true)` and `set_config('app.user_id', $2, true)` with bind parameters. These settings are **transaction-local**: they reset at COMMIT or ROLLBACK and can't leak through the connection pool. |
+  | `preauth_session(lookup: PreauthLookup)` | Opens a `READ ONLY` transaction that sets **exactly one** `app.preauth_*` setting (§18.3). Writes are rejected by PostgreSQL itself. |
+
+- **Enforcement** (refinement 5):
+  1. **Import boundary.** import-linter forbids `nexus.modules.*`, `nexus.api.*` and `nexus.tasks.*`
+     from importing `nexus.core.db` (engine and session factory) or `sqlalchemy.ext.asyncio`.
+     `nexus.core.tenancy` re-exports the `AsyncSession` type for annotations.
+  2. **Container.** The session factory is no longer a public `Container` attribute. The container
+     exposes `container.db` (the tenancy gateway); the engine stays available only to core
+     infrastructure such as the health check.
+  3. **Runtime guard.** A SQLAlchemy `before_cursor_execute` listener on the runtime engine
+     **raises `UnscopedDatabaseAccessError`** for any statement on a connection not marked by
+     `scoped_session` / `preauth_session`. The marker is cleared when the transaction ends. The
+     health check uses an explicit `infrastructure_probe()` scope that allows only `SELECT 1`.
+  4. **Database.** Even if all of the above failed, RLS fails closed: no context means zero rows and
+     rejected writes.
+- **Pool-reuse tests** use a one-connection pool and check:
+  - after commit, rollback and an exception, the next transaction sees empty settings and zero
+    rows;
+  - tenant B's transaction on the reused connection never sees tenant A's context.
+- Celery: `tenant_task(name=...)` requires a `tenant_id` argument (validated as a UUID) and runs
+  the task inside `scoped_session` with actor type `task`. A task without a tenant ID is rejected
+  before any database access.
+
+### 18.3 Pre-authentication lookups (refinement 1)
+
+| Operation | Setting | Visible rows (SELECT only) | Precondition |
+|---|---|---|---|
+| Login | `app.preauth_email` | the `users` row with exactly that normalized email | none (the password is verified afterwards) |
+| Tenant picker (login / invitation accept) | `app.preauth_user_id` | that user's **active** `memberships` and their `tenants` | requires a `VerifiedCredential` value, which only the password-verification or invitation-verification code can construct |
+| Refresh | `app.preauth_refresh_token_hash` | the single `refresh_tokens` row with that SHA-256 hash | none (the hash is derived from the secret token) |
+| API-key authentication | `app.preauth_api_key_prefix` | the single `api_keys` row with that prefix | none (the secret is compared afterwards in constant time) |
+| Invitation accept | `app.preauth_invitation_token_hash` | the single `invitations` row with that hash | none |
+
+Rules:
+- Pre-auth clauses are **SELECT-only policies** and apply **only while `app.tenant_id` and
+  `app.user_id` are both unset**. Setting a pre-auth value inside an authenticated transaction
+  grants nothing.
+- Pre-auth transactions are `READ ONLY`, set one setting each, and are never reused. The
+  authenticated principal is created **only after** verification: Argon2 password check,
+  refresh-token state checks, or a constant-time API-key hash comparison. All subsequent work then
+  runs in a **new** `scoped_session` that re-reads and locks the authoritative row
+  (`SELECT … FOR UPDATE`).
+- Setting values are matched by **equality only**, never `LIKE`. Empty strings normalize to NULL.
+  UUID settings pass through `nexus_ctx_uuid()`, which returns NULL for malformed input instead of
+  raising.
+- **Tests for malicious or incorrect values:**
+  - wildcard strings (`%`, `*`), SQL-injection strings, empty, whitespace-only and very long values,
+    malformed UUIDs;
+  - a valid email or prefix belonging to another user;
+  - pre-auth values set together with a tenant context;
+  - a write attempted inside a pre-auth transaction;
+  - a `preauth_user_id` set without verification (the code path is impossible, and the DB still
+    returns only that user's own memberships).
+
+### 18.4 Schema constraints (migrations `0002_identity`, `0003_audit`)
+
+All primary keys are UUIDv7 generated in the application, and all timestamps are `timestamptz`.
+
+| Table | Key constraints |
+|---|---|
+| `tenants` | `slug citext UNIQUE`, `CHECK slug ~ '^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$'`, reserved slugs rejected in the service, `status IN ('active','suspended')` |
+| `users` | `email citext UNIQUE`, `CHECK email has '@' and length ≤ 320`, `password_hash NULL` (SSO-ready), `status IN ('active','disabled')` |
+| `roles` | **`UNIQUE NULLS NOT DISTINCT (tenant_id, name)`** (PostgreSQL ≥ 15) so two global system roles can't share a name (refinement 2; a test inserts a duplicate global role as `nexus_owner` and expects a unique violation), `CHECK name ~ '^[a-z][a-z0-9_]{1,31}$'`, `rank smallint` used for escalation checks |
+| `role_permissions` | `PK (role_id, permission)`, `CHECK permission ~ '^[a-z_]+:[a-z_]+$'` |
+| `memberships` | `UNIQUE (tenant_id, user_id)`, `status IN ('active','revoked')`, trigger: `role.tenant_id IS NULL OR role.tenant_id = memberships.tenant_id` |
+| `auth_sessions` | `UNIQUE (tenant_id, id)` (target for composite FKs), `expires_at` (absolute limit), `revoked_at`, `revoked_reason` |
+| `refresh_tokens` | `token_hash bytea UNIQUE` (32 bytes), **composite FK `(tenant_id, session_id) → auth_sessions(tenant_id, id)`**, `used_at`, `replaced_by` |
+| `invitations` | `token_hash bytea UNIQUE`, partial unique index `(tenant_id, email) WHERE accepted_at IS NULL AND revoked_at IS NULL`, same role-tenant trigger as memberships |
+| `api_keys` | `prefix UNIQUE` (12 characters), `key_hash bytea`, role restricted to `developer`, `member` or `viewer` (trigger checks the role name) |
+| `audit_log` (migration **0005**) | `id uuid` (UUIDv7; owner instruction, replacing the earlier `bigserial`), `tenant_id NULL` with FK to tenants, `created_at` **server-assigned only** (not app-insertable), `actor_type`/`actor_id` with identity CHECK, `session_id`, dotted `action`, `outcome IN ('success','failure','denied')`, `request_id` restricted to the X-Request-ID charset, `ip`, `user_agent`, `details jsonb` object ≤ 8192 bytes. Indexes: `(tenant_id, created_at DESC)`, `(tenant_id, action, created_at DESC)`, `(tenant_id, actor_id, created_at DESC)`, `request_id`, and NULL-tenant `created_at`. **Append-only triggers** reject UPDATE, DELETE and TRUNCATE for every role, the owner included. |
+
+Foreign keys referencing tenant-owned parents are composite `(tenant_id, parent_id)`, because
+foreign-key checks bypass RLS and could otherwise link rows across tenants. System roles and
+permissions are seeded by the migration. `nexus_app` has **SELECT only** on `roles` and
+`role_permissions`.
+
+### 18.4a System roles, permission matrix and grants (as implemented in migration 0003)
+
+**Migration numbering:** **0002** RLS helper functions, **0003** identity schema, **0004** restricts
+`alembic_version` to the migration role, so audit becomes **0005**. The table and policy design is
+unchanged.
+
+System roles use fixed IDs (`00000000-0000-7000-8000-0000000001NN`) and are seeded by the
+re-runnable `nexus_seed_system_roles()`. Re-running it converges the catalog: it upserts roles,
+adds missing permissions and removes permissions no longer listed. Only the migration role may
+execute it.
+
+| Permission | owner (100) | admin (80) | developer (60) | member (40) | approver (30) | viewer (10) |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| `tenant:read`, `members:read`, `roles:read` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `tenant:update`, `members:manage`, `audit:read`, `billing:read` | ✓ | ✓ | | | | |
+| `tenant:transfer_ownership` | ✓ | | | | | |
+| `apikeys:manage`, `agents:manage`, `tools:manage`, `gateway:configure`, `evals:write`, `observability:read` | ✓ | ✓ | ✓ | | | |
+| `documents:read`, `chat:use`, `agents:read` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `documents:write`, `agents:run`, `gateway:use`, `evals:read` | ✓ | ✓ | ✓ | ✓ | | |
+| `approvals:decide` | ✓ | ✓ | | | ✓ | |
+
+**Least-privilege grants:**
+- The table-wide DML granted by `bootstrap.sql`'s default privileges is revoked for identity tables.
+- `nexus_app` gets SELECT plus **column-level** INSERT and UPDATE on mutable columns only.
+- It can never update:
+  - `users.is_platform_admin`, `users.status`, `users.email`;
+  - `tenants.status`, `tenants.plan`, `tenants.slug`;
+  - `memberships.tenant_id`, `memberships.user_id`;
+  - any token or key hash;
+  - `api_keys.role_id`.
+- No DELETE or TRUNCATE on any identity table, and no writes to `roles` or `role_permissions`.
+- **Migration state (0004):** `nexus_app` has **no** privileges on `alembic_version` (not even
+  SELECT; the app never reads it). Only `nexus_owner` can read or modify migration state, on fresh
+  and upgraded databases alike. Downgrades never re-widen it, and a bootstrap re-run can't restore
+  it (regression-tested).
+- Because FORCE RLS also binds the table owner, `roles` and `role_permissions` carry a
+  `TO nexus_owner` policy so migrations can maintain the catalog. The owner could already disable
+  FORCE, so this grants nothing new.
+
+**Membership-bound foreign keys:** `auth_sessions`, `invitations.invited_by` and
+`api_keys.created_by` reference `memberships(tenant_id, user_id)`. The database refuses a session,
+invitation or API key attributed to someone who isn't a member of that tenant.
+
+### 18.5 RLS policy design
+
+The helper functions are SQL, `STABLE` and inlineable:
+- `nexus_ctx_uuid(name)` returns a UUID, or NULL when unset or malformed.
+- `nexus_ctx_tenant()` and `nexus_ctx_user()` read the authenticated context.
+- `nexus_preauth(name)` returns NULL unless *both* authenticated settings are unset.
+
+Every table below has `ENABLE` + `FORCE ROW LEVEL SECURITY`. A table with no policy for an
+operation denies that operation.
+
+| Table | SELECT | INSERT (`WITH CHECK`) | UPDATE | DELETE |
+|---|---|---|---|---|
+| `tenants` | `id = tenant()` ∨ caller has an active membership (`user()` or `preauth user_id`) | `id = tenant()` | `id = tenant()` | — |
+| `users` | `id = user()` ∨ member of `tenant()` ∨ `email = preauth(email)` ∨ `id = preauth(user_id)` | `id = user()` | `id = user()` | — |
+| `memberships` | `tenant_id = tenant()` ∨ `user_id = user()` ∨ `user_id = preauth(user_id)` ∧ active | `tenant_id = tenant()` | `tenant_id = tenant()` | — |
+| `roles`, `role_permissions` | `tenant_id IS NULL ∨ tenant_id = tenant()` | — (no grant) | — | — |
+| `auth_sessions` | `tenant_id = tenant()` ∨ `user_id = user()` | `tenant_id = tenant() ∧ user_id = user()` | same as SELECT | — |
+| `refresh_tokens` | `tenant_id = tenant()` ∨ `token_hash = preauth(refresh_token_hash)` | `tenant_id = tenant()` | `tenant_id = tenant()` | — |
+| `invitations` | `tenant_id = tenant()` ∨ `token_hash = preauth(invitation_token_hash)` | `tenant_id = tenant()` | `tenant_id = tenant()` | — |
+| `api_keys` | `tenant_id = tenant()` ∨ `prefix = preauth(api_key_prefix)` | `tenant_id = tenant()` | `tenant_id = tenant()` | — |
+| `audit_log` | `tenant_id = tenant()` | `tenant_id = tenant()` ∨ (`tenant_id IS NULL` ∧ **no authenticated context**, i.e. `nexus_preauth_active()`) | — (no grant, plus trigger) | — (no grant, plus trigger) |
+
+- Rows are deactivated through status or `revoked_at` columns, never deleted. DELETE and TRUNCATE
+  are not granted on identity tables.
+- The `user_id = user()` clauses expose only the caller's *own* memberships and sessions across
+  tenants. These are needed for the tenant picker, `switch-tenant`, and revoking all sessions on
+  password change.
+- A catalog test fails CI if any table with a `tenant_id` column lacks `relrowsecurity` and
+  `relforcerowsecurity`.
+- **Threat-model boundary:** RLS protects against application bugs. It does not stop an attacker
+  executing arbitrary SQL as `nexus_app`, who could call `set_config` themselves. Mitigation:
+  parameterized queries only (enforced by review and the ruff `S608` rule).
+
+### 18.6 CSRF contract (refinement 3)
+
+- **Which requests are exposed to CSRF:** only `POST /v1/auth/refresh` and `POST /v1/auth/logout`
+  read a cookie. Every other endpoint authenticates **only** through the `Authorization: Bearer`
+  or `X-API-Key` header and **ignores cookies**, so it can't be forged cross-site.
+- **How the browser gets the token:** login, signup, refresh, switch-tenant and invitation
+  acceptance each return `csrf_token` in the JSON body **and** set it in a cookie readable by
+  JavaScript:
+  - deployed: `__Host-nexus_csrf`, `Secure; SameSite=Strict; Path=/`, no `HttpOnly`;
+  - the cookie value equals the body value. The SPA keeps it in memory, and can re-read the cookie
+    after a page reload.
+- **Token format:**
+
+  ```
+  csrf = b64url(r) "." b64url(HMAC-SHA256(NEXUS_CSRF_SECRET, "csrf.v1." || session_id || "." || r))
+  ```
+
+  `r` is 32 random bytes. The token is bound to the session and rotated on every refresh.
+- **Validation algorithm**, run on refresh and logout **before** any state change:
+  1. The `X-CSRF-Token` header and the CSRF cookie are both present and equal (constant-time
+     comparison).
+  2. If `Origin` is present, it must be in `NEXUS_AUTH_ALLOWED_ORIGINS`. If `Sec-Fetch-Site` is
+     present, it must be `same-origin`, `same-site` or `none`.
+  3. Locate the session through the refresh cookie (pre-auth lookup); a missing or invalid refresh
+     cookie returns 401.
+  4. Recompute the HMAC for that session ID and `r` and compare in constant time.
+
+  Any failure returns **403** (an RFC 9457 error) and writes the audit event `auth.csrf_failed`
+  (independent transaction). No token state changes.
+- **Refresh token:**
+  - deployed cookie: `__Secure-nexus_refresh`, `HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`;
+  - it is never in a response body and **never accessible to JavaScript**;
+  - the access token travels only in the JSON body and is kept in memory by the SPA.
+- **Local vs deployed cookies:** `NEXUS_AUTH_COOKIE_SECURE` defaults to `true` and is **required
+  to be `true` in staging/production** (validated at startup). Without `Secure`, the `__Host-` and
+  `__Secure-` prefixes are dropped (they require it). Modern Chrome, Edge and Firefox accept Secure
+  cookies on `http://localhost`. Set `false` only for plain-HTTP local tools that don't (e.g.
+  Safari, raw HTTP test clients).
+
+### 18.7 Authentication flows and API-key restrictions (refinement 4)
+
+**Password-related flows:**
+- Argon2id (OWASP parameters) with rehash on login.
+- Passwords are 12–128 characters.
+- An unknown email still runs a dummy hash verification, so timing doesn't reveal accounts.
+- Error messages are generic ("invalid credentials").
+
+**Access tokens:**
+- EdDSA, 15-minute lifetime.
+- Claims: `iss aud sub tid sid iat nbf exp jti`, plus the `kid` header.
+- Validation pins the algorithm to EdDSA and rejects `none` and HS256 tokens.
+
+**Refresh tokens:**
+- 256-bit opaque values with a 7-day idle and 30-day absolute lifetime; rotated on use.
+- Reuse of an already-used token revokes the whole session and writes the audit event
+  `auth.refresh.reuse_detected` (independent transaction).
+
+**Sessions:**
+- `switch-tenant` creates a new session in the target tenant after checking membership, and
+  revokes the old session.
+- A password change revokes all of the user's other sessions in every tenant.
+- Removing a membership or changing a role revokes that member's sessions in the tenant.
+
+**API keys:**
+- Sent in the `X-API-Key` header. Sending both a key and a bearer token returns 400.
+- Effective permissions = role permissions **∩ an allowlist**. API keys **never** receive
+  `apikeys:manage`, `members:manage`, `tenant:update`, `tenant:transfer_ownership` or `audit:read`.
+- Key roles: `developer`, `member` or `viewer` only, and never above the creating user's rank.
+- `last_used_at` is updated at most once per minute.
+
+**Endpoint authentication classes** (declared per route; the default is user session only):
+
+| Class | Endpoints (M1) |
+|---|---|
+| Public | `/healthz`, `/readyz`, `/.well-known/jwks.json`, `POST /v1/auth/signup`, `POST /v1/auth/login`, `POST /v1/invitations/accept` |
+| Refresh cookie + CSRF | `POST /v1/auth/refresh`, `POST /v1/auth/logout` |
+| **User session only** | `POST /v1/auth/switch-tenant`, `GET /v1/me`, `POST /v1/me/password`, `PATCH /v1/tenant`, `PATCH/DELETE /v1/members/{id}`, `/v1/invitations` (create/list/revoke), **all `/v1/api-keys` endpoints** (so a key can never create, rotate or revoke keys), `GET /v1/audit-log` |
+| User session **or** API key | `GET /v1/tenant`, `GET /v1/members`, `GET /v1/roles`; later: data-plane endpoints (documents, search, chat, LLM, agent runs) as each milestone opts them in |
+
+**Rate limiting (D9, fail-closed)** uses Redis fixed windows:
+
+| Scope | Limit |
+|---|---|
+| Login, per normalized email | 5 failures per 15 minutes (temporary lock, never permanent) |
+| Login, per IP | 30 attempts per minute |
+| Signup, per IP | 5 per hour |
+| Invitation accept, per IP | 10 per 15 minutes |
+
+Exceeding a limit returns 429 with `Retry-After`. If Redis is unreachable, these endpoints return
+**503** with `Retry-After` and the audit/log event `auth.rate_limiter_unavailable`. Refresh is not
+rate-limited (the token gates it). Thresholds are configurable.
+
+### 18.8 Audit reliability (refinement 6)
+
+| Event class | Examples | Persistence | If the audit write fails |
+|---|---|---|---|
+| **State-changing security actions** | signup, login success, logout, session revoke, tenant switch, password change, tenant update, role change, member removal, invitation create/accept/revoke, API-key create/revoke | **Same transaction** as the action | The whole transaction rolls back and the request fails with 500. **The action never succeeds without its audit record.** |
+| **Rejections and detections** | login failure, rate-limited, rate limiter unavailable, `authz.denied`, `auth.csrf_failed`, `auth.refresh.reuse_detected` | **Independent transaction** (it persists even though the request fails) | The rejection still stands (fail-closed). The event is emitted as an ERROR-level structured log `audit_write_failed` (metadata only) as a secondary record. For reuse detection, the session revocation and its audit share one transaction; if that fails, the request returns 503 and logs at CRITICAL. |
+
+- `nexus_app` has SELECT and column-level INSERT (excluding `created_at`) on `audit_log`, so it is append-only.
+  Triggers additionally block UPDATE, DELETE and TRUNCATE for every role (migration 0005).
+- A tenant-scoped transaction cannot write NULL-tenant events, so events can't be hidden from
+  tenant admins. NULL-tenant events require a transaction with no authenticated context.
+  **Open item for the audit-service step:** `TenantDatabase` currently has no *writable*
+  context-free scope (pre-auth is read-only). A narrowly scoped one, allowing only audit
+  inserts, must be added and approved with the audit service.
+- Recorded fields: actor type and ID, action, resource, outcome, request ID, IP, user agent, and a
+  size-bounded `details`.
+- A structlog processor redacts keys matching
+  `password|token|secret|authorization|cookie|api_key|csrf` everywhere, and tests assert that raw
+  tokens never appear in logs or audit details.
+
+### 18.9 Configuration and operations (refinement 7)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `NEXUS_SIGNUP_ENABLED` | `false` | Local `.env.example` sets `true` explicitly. Compose passes `NEXUS_CONTAINER_SIGNUP_ENABLED` (default `false`). |
+| `NEXUS_AUTH_COOKIE_SECURE` | `true` | Must be `true` when deployed (validated at startup). |
+| `NEXUS_AUTH_ALLOWED_ORIGINS` | empty | Origin allowlist for the CSRF check (comma-separated). |
+| `NEXUS_CSRF_SECRET` | required | At least 32 bytes, kept secret. Rotating it invalidates CSRF tokens; affected users log in again. |
+| `NEXUS_JWT_SIGNING_KEY` | required | Base64-encoded PKCS#8 PEM Ed25519 private key, kept secret, **never committed**. |
+| `NEXUS_JWT_KEY_ID` | required | `kid` of the active key. |
+| `NEXUS_JWT_PREVIOUS_PUBLIC_KEYS` | `{}` | JSON `{kid: base64 PEM public key}` still accepted for verification. |
+| `NEXUS_JWT_ISSUER`, `NEXUS_JWT_AUDIENCE` | `nexus`, `nexus-api` | |
+| `NEXUS_ACCESS_TOKEN_TTL_SECONDS` | `900` | |
+| `NEXUS_REFRESH_TOKEN_TTL_SECONDS` | `604800` | Idle lifetime. |
+| `NEXUS_SESSION_MAX_AGE_SECONDS` | `2592000` | Absolute lifetime. |
+| `NEXUS_INVITATION_TTL_SECONDS` | `604800` | |
+| `NEXUS_RATE_LIMIT_*` | see §18.7 | |
+
+**JWT key operations:**
+- **Generation:** `nexus keys generate-jwt` prints a new `kid` plus base64 private and public keys.
+  `scripts/generate_env.py` calls it for local `.env` files.
+- **Rotation (no downtime):**
+  1. Generate key B.
+  2. Deploy with key B active and key A's public key in `NEXUS_JWT_PREVIOUS_PUBLIC_KEYS`.
+  3. After at least the access-token lifetime plus 60 seconds, remove key A.
+
+  Refresh tokens are opaque and unaffected.
+- **Compromise or loss:**
+  1. Deploy a new key **without** the old key in the previous-keys list. All access tokens become
+     invalid, and clients transparently refresh.
+  2. If refresh tokens may also be exposed, revoke all sessions with `nexus sessions revoke-all`
+     (audited).
+
+Private keys exist only in environment or secret stores. `.env` is git-ignored, and gitleaks runs in
+pre-commit and CI.
+
+### 18.10 API contracts (M1)
+
+All endpoints are under `/v1` unless noted. Request bodies are validated with Pydantic, and errors
+use RFC 9457. Responses never include password hashes, token hashes or refresh tokens. Lists use
+cursor pagination (`?limit=&cursor=`).
+
+| Endpoint | Request | Success | Notable errors |
+|---|---|---|---|
+| `POST /auth/signup` | `{email, password, full_name, organization_name, organization_slug}` | 201 `{access_token, token_type, expires_in, csrf_token, user, tenant}` + cookies | 404 when signup is disabled; 409 slug or email taken; 422; 429/503 |
+| `POST /auth/login` | `{email, password, tenant_slug?}` | 200, same shape as signup, plus `tenants[]` | 401 invalid credentials; 403 no active organization or tenant suspended; 429/503 |
+| `POST /auth/refresh` | cookie + `X-CSRF-Token` | 200 `{access_token, expires_in, csrf_token}` + rotated cookies | 401 invalid, expired or reused token (reuse revokes the session); 403 CSRF |
+| `POST /auth/logout` | cookie + `X-CSRF-Token` | 204, cookies cleared | 401; 403 CSRF |
+| `POST /auth/switch-tenant` | `{tenant_id}` | 200, same shape as login | 404 not a member (no existence leak); 403 tenant suspended |
+| `GET /me` | — | `{user, tenant, role, permissions[], tenants[]}` | 401 |
+| `POST /me/password` | `{current_password, new_password}` | 204 (other sessions revoked) | 401 wrong current password; 422 |
+| `GET /tenant` · `PATCH /tenant` | `{name?, settings?}` | 200 tenant | 403 |
+| `GET /members` | `?status=` | 200 `{items:[{membership_id, user:{id,email,full_name}, role, status}], next_cursor}` | 403 |
+| `PATCH /members/{id}` | `{role}` | 200 member (sessions revoked) | 403 (escalation / self-change); 404; 409 last owner |
+| `DELETE /members/{id}` | — | 204 (status revoked, sessions revoked; self-leave allowed) | 403; 404; 409 last owner |
+| `POST /invitations` | `{email, role}` | 201 `{invitation, token}` (token shown once) | 403 role above inviter; 409 already a member or pending invite |
+| `GET /invitations` · `DELETE /invitations/{id}` | — | 200 list (no tokens) · 204 | 403; 404 |
+| `POST /invitations/accept` | `{token, password, full_name?}` (an existing user must supply their own current password) | 200, same shape as login (session in the inviting tenant) | 400 invalid, expired or used token (generic); 401 wrong password; 429/503 |
+| `GET /roles` | — | 200 `[{id, name, description, permissions[]}]` | 403 |
+| `GET /api-keys` · `POST /api-keys` · `DELETE /api-keys/{id}` | `{name, role, expires_at?}` | 200 list (prefix only) · 201 `{api_key, secret}` (shown once) · 204 | 403 (including any API-key principal); 422 role not allowed |
+| `GET /audit-log` | `?action=&actor_id=&outcome=&from=&to=` | 200 `{items, next_cursor}` | 403 |
+| `GET /.well-known/jwks.json` (root) | — | 200 JWKS (public keys only) | — |
+
+### 18.11a Owner decisions U1–U6 (approved 2026-11-21)
+
+| # | Decision |
+|---|---|
+| U1 | **Operator password-reset CLI** (`nexus users reset-password`). It runs only with local operator access, inside the deployment environment that holds the database credentials. **Passwords are never accepted as CLI arguments**; a hidden interactive prompt asks twice. The operator must name both the user (email) **and** a tenant where that user holds an active membership, and the command runs in that tenant's scoped context. It revokes **all** of the user's sessions and refresh tokens in every tenant and writes the audit event `auth.password_reset_by_operator` in the same transaction (if the audit write fails, nothing changes). Tests cover a missing or wrong user/tenant, a non-member, a non-interactive stdin, and audit failure. |
+| U2 | Duplicate signup email or slug returns **409** in M1. **Account-enumeration risk accepted and documented**; mitigated by the signup rate limit and signup being disabled by default. The full fix (email verification) needs an email provider and is deferred. |
+| U3 | Rate limits as proposed and configurable, but **no account lockout**: <ul><li>temporary throttling with **progressive delays**, so each further failure lengthens a short cool-down (capped);</li><li>combined per-email, per-IP and per-(email, IP) windows, so an attacker can't lock out a victim from other IPs and a single IP can't spray many accounts;</li><li>always-generic authentication errors;</li><li>a successful login resets that pair's counter;</li><li>fail-closed: if Redis is down, the endpoint returns 503.</li></ul> |
+| U4 | `NEXUS_CSRF_PREVIOUS_SECRETS`: new CSRF tokens are **always signed with the current secret**. Previous secrets only *validate* existing tokens during a controlled rotation window, and validation with a previous secret re-issues a token signed with the current one. Runbook: add the old secret to the previous list → deploy the new current secret → wait at least the refresh idle lifetime (or accept that some users re-login) → remove the old secret. Secrets and CSRF tokens are never logged. |
+| U5 | Platform-admin functionality is deferred. `is_platform_admin` grants nothing in M1, and NULL-tenant audit rows are not readable through the API. |
+| U6 | `audit:read` stays excluded from API-key permissions in M1. |
+
+### 18.11b Step 5 decisions (approved 2026-11-21)
+- **Audit-only scope** approved with a table-level guard (any `INSERT INTO audit_log`); see
+  ADR-0011.
+- **Failed-login events** store the normalized email; see ADR-0013.
+- **Rate-limit settings** (`NEXUS_RATE_LIMIT_*`) implement U3: per-IP rate, progressive
+  per-(email, IP) delays, and a capped per-email soft throttle. Fail-closed with 503.
+- **API-key authentication** isn't wired yet: `current_principal` rejects `X-API-Key`. It arrives
+  with API-key management (step 7), together with the API-key principal path that already exists
+  in `core.security.principal`.
+
+### 18.11c Step 6: authorization (implemented 2026-11-22, ADR-0014)
+- **Pure policy** in `core/security/authorization.py`; `require(permission, allow_api_key=False)`;
+  session-only routes use `current_user_principal`. Denials are audited.
+- **API-key principals** are now resolved (`X-API-Key`): format `nx_live_<prefix>_<secret>`,
+  SHA-256 of the full key, constant-time comparison, per-request status and permission check.
+  Key *management* endpoints are step 7.
+- **Migration 0006** is the database backstop: no self role change, actor permission plus rank
+  ceiling on memberships, invitations and API keys, and a last-owner rule serialized by a
+  per-tenant advisory lock. This tightens the plan's "service layer" wording; nothing is relaxed.
+- `change_member_role` / `remove_member` (service only) apply invariants, revoke the target's
+  tenant sessions and audit in the same transaction.
+- ~~Open for step 7: should API keys stay valid when their creator's membership is revoked?~~
+  Decided in the step 6 closeout (§18.11d, ADR-0015): no.
+
+### 18.11d Step 6 security closeout (2026-11-22, ADR-0015)
+- **Elevated contexts audited.** Only three exist, all in `IdentityService`, and none mutates
+  memberships or roles:
+  - `auth.refresh` (rotate a token, or revoke its session on reuse);
+  - `auth.logout` (revoke one session);
+  - `auth.csrf_failure_audit` (one audit row).
+
+  Each is reachable only after a refresh-token hash match, plus a session-bound CSRF HMAC for
+  refresh and logout. No Celery task touches the database. `TenantContext` now *requires* a
+  `SystemPurpose` for `SYSTEM`/`TASK`/`OPERATOR` and forbids a `user_id` on them. Adding a
+  purpose requires a security review.
+- **Gap closed (migration 0007).** 0006 skipped every actor check when `app.user_id` was empty.
+  That covered system and task contexts, and also every API-key principal. The trigger
+  functions now fail closed: an actorless transaction under `nexus_app` can't create, re-role,
+  remove or reinstate a membership, or assign a role to an invitation or API key. Only members
+  of the table's owner role (the migration role, which can disable triggers anyway) are exempt.
+  The last-owner rule binds everyone. Migration 0006 itself is unchanged.
+- **Policy: a removed member's API keys are revoked.** `remove_member` (including self-leave)
+  revokes every active key the member created in that tenant, in the same transaction:
+  - uses the existing `api_keys.created_by` → `memberships(tenant_id, user_id)` FK;
+  - writes one `api_key.revoked` audit row per key, plus `revoked_key_count` on
+    `member.removed`;
+  - an audit or revocation failure rolls back everything.
+
+  Other members' keys are untouched, and there is no key transfer. A 0007 trigger revokes on
+  any other removal path, and revocation is final (`revoked_at` can't be cleared).
+- Role changes do not revoke keys. A key's role is independent of its creator's role, and the
+  0006/0007 rank check applies when a key is created.
+
+### 18.11e Pre-step-7 hardening: session revocation is final (2026-11-22, ADR-0016)
+- **Migration 0008** adds `trg_auth_sessions_revocation_final`. Once `auth_sessions.revoked_at` is
+  set:
+  - clearing it or `revoked_reason` is rejected (42501);
+  - a repeated revocation is a no-op that keeps the original timestamp and reason.
+- The rule binds every role, including the migration role, because it's an invariant. 0007's
+  trusted-role exemption covers actor checks only.
+- No application code changed: logout, refresh-reuse detection, tenant switch, password change
+  and membership changes already revoke only active sessions.
+
+### 18.11f Step 7: management API and operator reset (implemented 2026-11-22, ADR-0017)
+- **Endpoints** as in §18.10 (tenant, members, roles, invitations incl. accept, API keys, audit
+  log), with the §18.7 authentication classes. API keys only reach `GET /tenant`, `/members` and
+  `/roles`.
+- **Migration 0009:**
+  - joining a tenant (or rejoining it) as an active member requires an invitation for exactly
+    that role, accepted by the same user in the same transaction (or being a new tenant's
+    founding owner);
+  - invitations: accepted and revoked are final; acceptance only by the invited email before
+    expiry; revocation needs authority over the invited role.
+- **Migration 0010 (security review):** acceptance also requires proof of the raw token
+  (`app.invitation_token`, checked as `sha256 = token_hash` and cleared after use), so a
+  context that merely claims to be the invitee can't accept.
+- **Lists:** cursor pagination (`limit` 1–100, opaque `cursor`). Malformed input returns 422.
+- **Operator reset:** `nexus users reset-password --email --tenant`. Prompted password; the
+  target user's own self-scope (no new elevated context); hash update, all-session revocation
+  and the audit event in one transaction.
+- **New settings:** `NEXUS_RATE_LIMIT_INVITATION_ACCEPT_PER_WINDOW` (10) and
+  `NEXUS_RATE_LIMIT_INVITATION_ACCEPT_WINDOW_SECONDS` (900).
+
+### 18.11g Step 8: tenant tasks and operator CLI (implemented 2026-11-22, ADR-0018)
+- **`@tenant_task` / `enqueue_tenant_task`** (`nexus/tasks/tenancy.py`):
+  - **enqueue:** the tenant comes only from the server-resolved principal, the task's declared
+    permission is checked, and identity or context payload keys are refused;
+  - **execution:** a canonical tenant UUID before any database access; the tenant must exist and
+    be active; a fresh `TenantContext(tenant, TASK, purpose)` per transaction, never a user;
+  - **failures:** rejections are dead-lettered and audited (`task.rejected`), transient errors
+    retry with backoff, and an optional `idempotency_key` gives a per-tenant Redis lock and
+    replay.
+- **Reference task:** `nexus.tenant.diagnostic` (read-only).
+- **New purposes** `task.tenant_diagnostic` and `operator.session_revocation`. Every purpose is
+  bound to one actor type.
+- **CLI:**
+  - `nexus bootstrap-tenant`: founding owner through 0009's founding path, one transaction,
+    audited, safe reruns;
+  - `nexus sessions revoke-all --tenant <id> (--email | --yes)`: one tenant per run, operator
+    context, audited;
+  - `nexus keys generate-jwt`.
+- **§18.9 amendment:** "revoke all sessions" means `revoke-all` for each affected tenant id. A
+  fleet-wide sweep needs platform tooling (U5, deferred).
+- No migration.
+
+### 18.11 Delivery order
+
+1. Dependencies, settings, `core/tenancy` (scoped and pre-auth sessions, runtime guard), helper
+   functions migration.
+2. Migration 0002 with identity tables, policies, grants and seeds. RLS catalog, isolation,
+   pre-auth and pool-reuse tests.
+3. Migration 0003 for audit, the audit service with transaction semantics, and log redaction.
+4. Security primitives: Argon2, JWT and JWKS, refresh tokens with rotation and reuse detection,
+   CSRF, the rate limiter.
+   *As implemented (owner-scoped step 4):* `core/security/`:
+   - `principal.py`: immutable, server-resolved principal; API keys lose forbidden permissions;
+   - `passwords.py`: Argon2id with NFKC normalization, dummy-hash timing mitigation, and
+     `VerifiedCredential` issuance;
+   - `tokens.py`: EdDSA-only keyring with rotation, header hardening, typed claims and a JWKS
+     document builder;
+   - `redaction.py`: key- and pattern-based, non-destructive, wired into logging;
+   - `permissions.py`: the catalog, checked against the database seed.
+
+   Refresh-token rotation and reuse detection, CSRF tokens and the rate limiter move to the steps
+   that build their services (5 and 6).
+5. Auth endpoints: signup, login, refresh, logout, switch-tenant, me, password.
+6. RBAC: permission catalog, principal resolution (user session or API key), `require()`.
+7. Tenant, member, invitation, role, API-key and audit endpoints with their invariants.
+8. `tenant_task`, plus the CLI commands `bootstrap-tenant`, `keys generate-jwt` and
+   `sessions revoke-all`.
+9. Compose, environment and documentation updates.
+10. Full regression (M0 and M1), ruff, strict mypy, import-linter, pre-commit, and the security
+    review.
+
+**Out of scope for M1:** SSO, MFA, custom roles, email delivery and email-based password reset,
+the Redis permission cache, CORS middleware and the frontend (M8), platform-admin endpoints, and
+anything from M2 onward.

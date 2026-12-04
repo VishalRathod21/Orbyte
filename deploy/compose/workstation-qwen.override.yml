@@ -1,0 +1,33 @@
+# Large-memory WORKSTATION profile with qwen3:14b (Milestone 7.2, owner decision A10, README 15.11
+# of docs/reports/milestone-7). NOT the public demo, and NOT for the 12 GB target host.
+# Adds to the public-demo stack; changes nothing in the other files:
+#
+#   docker compose -f deploy/compose/docker-compose.prod.yml -f deploy/compose/ollama.override.yml \
+#     -f deploy/compose/public-demo.override.yml -f deploy/compose/workstation-qwen.override.yml \
+#     --env-file .env --env-file deploy/compose/prod.env --profile app up -d
+#
+# 1. Models: deploy/llm/models.workstation-qwen.toml, `local` (llama3.2:3b, answers) plus `qwen`
+#    (qwen3:14b, tool-using agents with approval and resume). It replaces the public demo's
+#    llama-only models file for the api and both agent workers (same mount path).
+# 2. Model server memory: 16g, which qwen3:14b needs (Q4_K_M, num_ctx 8192: about 10.7 GiB peak
+#    measured in README 15.10).
+# 3. Memory for the host: the measured stack peaked at 13,027 MiB with qwen3:14b loaded (README
+#    15.10; 12,911 MiB in 15.9). Plan for about 13 GiB or more for the stack, plus the host's own
+#    needs. This profile does NOT meet acceptance criterion A10 (10 GiB), which applies to the
+#    llama-only public demo, and it is NOT suitable for the 12 GB target host.
+# 4. qwen3:14b must already be in the model volume (pull it once with the ollama-quality-model-pull
+#    job of ollama-quality.override.yml, about 9.3 GB, or copy an existing volume). Nothing here
+#    downloads a model.
+# CPU budget and num_thread stay as in public-demo.override.yml. No new service, image, network or
+# dependency. Secrets stay in the env files, never here.
+x-models-file: &models-file "../llm/models.workstation-qwen.toml:/run/nexus/models.toml:ro"
+
+services:
+  api:
+    volumes: [*models-file]
+  agent-worker:
+    volumes: [*models-file]
+  agent-resume-worker:
+    volumes: [*models-file]
+  ollama:
+    mem_limit: 16g

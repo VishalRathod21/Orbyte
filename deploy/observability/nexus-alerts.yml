@@ -1,0 +1,115 @@
+# Alert rules for Nexus (Phase 4, ADR-0043). Thresholds are starting points for a small
+# deployment; tune them on real traffic. Metrics carry no tenant labels, so alerts are
+# deployment-wide.
+groups:
+  - name: nexus
+    rules:
+      - alert: NexusApiErrorRate
+        expr: |
+          sum(rate(nexus_http_requests_total{status="5xx"}[5m]))
+            / clamp_min(sum(rate(nexus_http_requests_total[5m])), 1e-9) > 0.05
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "More than 5% of API requests fail with 5xx"
+
+      - alert: NexusProviderCircuitOpen
+        expr: max by (provider) (nexus_llm_circuit_open) == 1
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Model provider {{ $labels.provider }} is failing (circuit open for 5 min)"
+
+      - alert: NexusModelFailureRate
+        expr: |
+          sum by (provider) (rate(nexus_llm_attempts_total{status!="succeeded"}[10m]))
+            / clamp_min(sum by (provider) (rate(nexus_llm_attempts_total[10m])), 1e-9) > 0.2
+        for: 10m
+        labels: {severity: warn}
+        annotations:
+          summary: "More than 20% of attempts to {{ $labels.provider }} fail"
+
+      - alert: NexusSlowAnswers
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, model) (rate(nexus_llm_attempt_duration_seconds_bucket[15m]))) > 60
+        for: 15m
+        labels: {severity: warn}
+        annotations:
+          summary: "95th percentile model latency of {{ $labels.model }} above 60 s"
+
+      - alert: NexusQueueBacklog
+        expr: max by (queue) (nexus_queue_messages_ready) > 100
+        for: 15m
+        labels: {severity: warn}
+        annotations:
+          summary: "Queue {{ $labels.queue }} has more than 100 waiting messages for 15 min"
+
+      - alert: NexusMetricsMissing
+        expr: up{job="nexus-api"} == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "The Nexus API cannot be scraped"
+
+  # Milestone 2: Redis (coordination locks and leases, done markers, rate limits, results).
+  # Source: oliver006/redis_exporter on the redis service (not in the Compose files; see
+  # docs/observability.md, "Redis"). Metric names checked against the exporter's source.
+  # Severity follows this file's scheme: page = critical, warn = warning. Redis runs without
+  # persistence, so most of these mean coordination state was lost or refused, not just slowness.
+  - name: nexus-redis
+    rules:
+      - alert: NexusRedisKeysEvicted
+        # Any eviction can remove a live task lease, a done marker or a rate-limit counter.
+        expr: increase(redis_evicted_keys_total[5m]) > 0
+        labels: {severity: page}
+        annotations:
+          summary: "Redis evicted {{ $value | humanize }} keys in 5 min (task leases may be lost)"
+
+      - alert: NexusRedisMemoryHigh
+        # The ratio comes first: `a and b` keeps a's value ($value); maxmemory 0 means no limit.
+        expr: |
+          redis_memory_used_bytes / redis_memory_max_bytes >= 0.70
+            and redis_memory_max_bytes > 0
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: "Redis uses {{ $value | humanizePercentage }} of maxmemory (warning at 70%)"
+
+      - alert: NexusRedisMemoryCritical
+        expr: |
+          redis_memory_used_bytes / redis_memory_max_bytes >= 0.85
+            and redis_memory_max_bytes > 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "Redis uses {{ $value | humanizePercentage }} of maxmemory (evictions start at 100%)"
+
+      - alert: NexusRedisWritesRefused
+        # errorstat_OOM: a write was refused because maxmemory was reached and nothing could be
+        # evicted. Nexus treats a refused write as a permanent task failure today.
+        expr: increase(redis_errors_total{err="OOM"}[5m]) > 0
+        labels: {severity: page}
+        annotations:
+          summary: "Redis refused {{ $value | humanize }} writes (OOM) in 5 min"
+
+      - alert: NexusRedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "The exporter cannot reach Redis"
+
+      - alert: NexusRedisExporterMissing
+        expr: up{job="redis"} == 0 or absent(up{job="redis"})
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Redis metrics are not being scraped: Redis alerts cannot fire"
+
+      - alert: NexusRedisRestarted
+        # No persistence: a restart drops every lease, done marker and rate-limit counter.
+        expr: redis_uptime_in_seconds < 600
+        labels: {severity: page}
+        annotations:
+          summary: "Redis restarted {{ $value | humanizeDuration }} ago (coordination state lost)"

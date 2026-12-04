@@ -28,3 +28,34 @@ node_modules/
 !.vscode/extensions.json
 .DS_Store
 Thumbs.db
+
+# Production Compose settings (copy of deploy/compose/prod.env.example; no secrets, but local)
+deploy/compose/prod.env
+
+# Private campaign records, evidence and design references (not part of the public repository)
+docs/reports/
+docs/design/
+evals/results/
+unslop-backup/
+/~/
+
+# Runtime data, backups and generated artifacts
+*.dump
+*.gpg
+*.log
+logs/
+backups/
+*.gguf
+*.onnx
+*.safetensors
+frontend/test-results/
+frontend/playwright-report/
+frontend/dist/
+*.pem
+*.key
+*.crt
+*.p12
+secrets.env
+settings.env
+offsite.env
+owner-account.txt

@@ -4,14 +4,17 @@
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file .env
 UV      := uv run --directory backend
 
-.PHONY: help env infra up down clean logs ps migrate api worker \
+.PHONY: help env env-upgrade infra up down clean logs ps migrate api worker \
         lint fmt typecheck imports test test-unit test-integration check precommit
 
 help:  ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n", $$1, $$2}'
 
-env:  ## Create .env with random local secrets
-	python3 scripts/generate_env.py
+env:  ## Create .env with random local secrets and a JWT signing key
+	uv run --project backend python scripts/generate_env.py
+
+env-upgrade:  ## Add variables introduced since .env was created (keeps existing secrets)
+	uv run --project backend python scripts/generate_env.py --add-missing
 
 infra:  ## Start infra profile (postgres, redis, rabbitmq, seaweedfs)
 	$(COMPOSE) --profile infra up -d --wait

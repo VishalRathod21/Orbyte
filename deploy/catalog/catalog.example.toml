@@ -1,0 +1,45 @@
+# Nexus model catalog: EXAMPLE ONLY. Every model name and price below is a placeholder.
+#
+# To make a real catalog:
+#   1. Copy this file and give it a new, never-used version_id (versions are immutable). Version ids
+#      starting with "example" are refused by `nexus catalog load`.
+#   2. Replace each model with the exact provider model id, and check every price against the
+#      provider's current published pricing on the day you load it (ADR-0020 limitation L7).
+#   3. nexus catalog validate <file>      # offline check
+#      nexus catalog load <file>          # migration credentials; adds an inactive version
+#      nexus catalog activate <version>   # switches the active version; also the rollback path
+#
+# Units: prices are integer pico-USD per token (no decimals, no floats).
+#   $1.00 per million tokens = 1,000,000 pUSD per token; maximum 1,000,000,000 ($1,000/M tokens).
+# Rules: max_output_tokens < context_window <= 10,000,000; price_cached_in_pusd <= price_in_pusd;
+# one deployment per (alias, priority); priority 0 is tried first. Providers: openai, anthropic.
+# pinned_params are flat key/value settings pinned per deployment (region, tier); the gateway's
+# request allowlist decides which keys each provider accepts.
+
+version_id = "example-0"
+
+[[deployments]]
+deployment_id = "chat-default-primary"
+alias = "chat-default"
+priority = 0
+provider = "openai"
+model = "placeholder-openai-chat-model"
+context_window = 128_000
+max_output_tokens = 16_000
+price_in_pusd = 2_000_000          # placeholder: $2.00 per million input tokens
+price_cached_in_pusd = 500_000     # placeholder: $0.50 per million cached input tokens
+price_out_pusd = 8_000_000         # placeholder: $8.00 per million output tokens
+capabilities = { json = true }
+
+[[deployments]]
+deployment_id = "chat-default-fallback"
+alias = "chat-default"
+priority = 1
+provider = "anthropic"
+model = "placeholder-anthropic-chat-model"
+context_window = 200_000
+max_output_tokens = 16_000
+price_in_pusd = 3_000_000
+price_cached_in_pusd = 300_000
+price_out_pusd = 15_000_000
+capabilities = { json = true }

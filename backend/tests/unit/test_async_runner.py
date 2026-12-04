@@ -146,3 +146,39 @@ def test_close_shuts_down_async_generators() -> None:
     assert runner.run(partially_consume()) == 1
     runner.close()
     assert finalized == [True]
+
+
+def test_close_finished_threads_closes_only_loops_of_exited_threads() -> None:
+    """threads pool shutdown (G2.3): a finished task thread's loop and resources are closed; a live
+    thread's loop is left alone."""
+    local_runner = AsyncRunner()
+    closed: list[str] = []
+    release = threading.Event()
+    started = threading.Event()
+
+    def task(name: str, wait: bool) -> None:
+        async def cleanup() -> None:
+            closed.append(name)
+
+        local_runner.run(asyncio.sleep(0))
+        local_runner.add_shutdown_callback(cleanup)
+        started.set()
+        if wait:
+            release.wait(10)
+
+    done = threading.Thread(target=task, args=("done", False))
+    done.start()
+    done.join()
+    started.clear()
+    alive = threading.Thread(target=task, args=("alive", True))
+    alive.start()
+    started.wait(10)
+    try:
+        assert local_runner.close_finished_threads() == 1
+        assert closed == ["done"]
+        assert local_runner.close_finished_threads() == 0  # idempotent
+    finally:
+        release.set()
+        alive.join()
+    assert local_runner.close_finished_threads() == 1
+    assert closed == ["done", "alive"]

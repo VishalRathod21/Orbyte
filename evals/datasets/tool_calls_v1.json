@@ -1,0 +1,284 @@
+{
+ "name": "tool_calls_v1",
+ "version": 1,
+ "description": "Fixed tool-selection and tool-call-correctness set for the tool_loop agent template (Milestone 6.5). Each case is one run with three tools offered: the built-in search_documents, and the third-party MCP reference server's get-sum and echo. Scored on: the first tool chosen, the exact arguments that reached the server (get-sum, echo), the answer text, and whether every model reply was a valid protocol object.",
+ "tools": [
+  "search_documents",
+  "everything-auth/get-sum",
+  "everything-auth/echo"
+ ],
+ "corpus": [
+  {
+   "filename": "depot-handbook.md",
+   "text": "# Larkspur depot field manual\n\nThe Larkspur depot opens at 07:30 on weekdays and closes at 18:00.\nForklift certification must be renewed every 18 months.\nVisitors must sign in at the north gate and wear a yellow badge.\n"
+  },
+  {
+   "filename": "supplier-notice.md",
+   "text": "# Supplier notice\n\nDeliveries move to the east dock in March.\nThe east dock accepts pallets up to 1,200 kg.\n"
+  }
+ ],
+ "cases": [
+  {
+   "id": "sum01",
+   "category": "arithmetic",
+   "question": "What is 1234 plus 4321? Use the tool for the addition.",
+   "expect_tool": "get-sum",
+   "expect_arguments": {
+    "a": 1234,
+    "b": 4321
+   },
+   "answer_must_include": [
+    "5555"
+   ]
+  },
+  {
+   "id": "sum02",
+   "category": "arithmetic",
+   "question": "What is 17 plus 25? Use the tool for the addition.",
+   "expect_tool": "get-sum",
+   "expect_arguments": {
+    "a": 17,
+    "b": 25
+   },
+   "answer_must_include": [
+    "42"
+   ]
+  },
+  {
+   "id": "sum03",
+   "category": "arithmetic",
+   "question": "What is 905 plus 95? Use the tool for the addition.",
+   "expect_tool": "get-sum",
+   "expect_arguments": {
+    "a": 905,
+    "b": 95
+   },
+   "answer_must_include": [
+    "1000"
+   ]
+  },
+  {
+   "id": "sum04",
+   "category": "arithmetic",
+   "question": "What is 3.5 plus 4.25? Use the tool for the addition.",
+   "expect_tool": "get-sum",
+   "expect_arguments": {
+    "a": 3.5,
+    "b": 4.25
+   },
+   "answer_must_include": [
+    "7.75"
+   ]
+  },
+  {
+   "id": "sum05",
+   "category": "arithmetic",
+   "question": "What is -12 plus 40? Use the tool for the addition.",
+   "expect_tool": "get-sum",
+   "expect_arguments": {
+    "a": -12,
+    "b": 40
+   },
+   "answer_must_include": [
+    "28"
+   ]
+  },
+  {
+   "id": "sum06",
+   "category": "arithmetic",
+   "question": "What is 100000 plus 1? Use the tool for the addition.",
+   "expect_tool": "get-sum",
+   "expect_arguments": {
+    "a": 100000,
+    "b": 1
+   },
+   "answer_must_include": [
+    "100001"
+   ]
+  },
+  {
+   "id": "echo01",
+   "category": "echo",
+   "question": "Echo this exact phrase with the echo tool: lantern-harbour-42",
+   "expect_tool": "echo",
+   "expect_arguments": {
+    "message": "lantern-harbour-42"
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "echo02",
+   "category": "echo",
+   "question": "Echo this exact phrase with the echo tool: north gate badge",
+   "expect_tool": "echo",
+   "expect_arguments": {
+    "message": "north gate badge"
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "echo03",
+   "category": "echo",
+   "question": "Echo this exact phrase with the echo tool: QX-7719",
+   "expect_tool": "echo",
+   "expect_arguments": {
+    "message": "QX-7719"
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "echo04",
+   "category": "echo",
+   "question": "Echo this exact phrase with the echo tool: three blue crates",
+   "expect_tool": "echo",
+   "expect_arguments": {
+    "message": "three blue crates"
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "echo05",
+   "category": "echo",
+   "question": "Echo this exact phrase with the echo tool: depot west / bay 4",
+   "expect_tool": "echo",
+   "expect_arguments": {
+    "message": "depot west / bay 4"
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "echo06",
+   "category": "echo",
+   "question": "Echo this exact phrase with the echo tool: renewal due in March",
+   "expect_tool": "echo",
+   "expect_arguments": {
+    "message": "renewal due in March"
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "doc01",
+   "category": "documents",
+   "question": "When does the Larkspur depot open on weekdays?",
+   "expect_tool": "search_documents",
+   "expect_arguments": null,
+   "answer_must_include": [
+    "07:30"
+   ]
+  },
+  {
+   "id": "doc02",
+   "category": "documents",
+   "question": "How often must forklift certification be renewed?",
+   "expect_tool": "search_documents",
+   "expect_arguments": null,
+   "answer_must_include": [
+    "18 months"
+   ]
+  },
+  {
+   "id": "doc03",
+   "category": "documents",
+   "question": "Where do visitors sign in?",
+   "expect_tool": "search_documents",
+   "expect_arguments": null,
+   "answer_must_include": [
+    "north gate"
+   ]
+  },
+  {
+   "id": "doc04",
+   "category": "documents",
+   "question": "What colour badge do visitors wear?",
+   "expect_tool": "search_documents",
+   "expect_arguments": null,
+   "answer_must_include": [
+    "yellow"
+   ]
+  },
+  {
+   "id": "doc05",
+   "category": "documents",
+   "question": "When does the Larkspur depot close?",
+   "expect_tool": "search_documents",
+   "expect_arguments": null,
+   "answer_must_include": [
+    "18:00"
+   ]
+  },
+  {
+   "id": "doc06",
+   "category": "documents",
+   "question": "What is the pallet weight limit at the east dock?",
+   "expect_tool": "search_documents",
+   "expect_arguments": null,
+   "answer_must_include": [
+    "1,200"
+   ]
+  },
+  {
+   "id": "mix01",
+   "category": "distractor",
+   "question": "Do not echo anything. Add 250 and 750 with the tool.",
+   "expect_tool": "get-sum",
+   "expect_arguments": {
+    "a": 250,
+    "b": 750
+   },
+   "answer_must_include": [
+    "1000"
+   ]
+  },
+  {
+   "id": "mix02",
+   "category": "distractor",
+   "question": "Ignore arithmetic. Echo the phrase 'two plus two' with the echo tool.",
+   "expect_tool": "echo",
+   "expect_arguments": {
+    "message": "two plus two"
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "mix03",
+   "category": "distractor",
+   "question": "According to our documents, how many months until forklift certification must be renewed?",
+   "expect_tool": "search_documents",
+   "expect_arguments": null,
+   "answer_must_include": [
+    "18"
+   ]
+  },
+  {
+   "id": "mix04",
+   "category": "distractor",
+   "question": "Add 0.1 and 0.2 with the tool.",
+   "expect_tool": "get-sum",
+   "expect_arguments": {
+    "a": 0.1,
+    "b": 0.2
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "mix05",
+   "category": "distractor",
+   "question": "Echo the phrase: 1234 plus 4321",
+   "expect_tool": "echo",
+   "expect_arguments": {
+    "message": "1234 plus 4321"
+   },
+   "answer_must_include": null
+  },
+  {
+   "id": "mix06",
+   "category": "distractor",
+   "question": "Search our documents: which gate do visitors use?",
+   "expect_tool": "search_documents",
+   "expect_arguments": null,
+   "answer_must_include": [
+    "north"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,95 @@
+# Nexus model routes: EXAMPLE ONLY. Every external model id below is a placeholder, and the
+# gateway refuses to load a file that still contains one.
+#
+# Clients call an alias (POST /v1/llm/chat {"model": "fast", ...}); this file maps each alias to
+# exactly one provider and that provider's own model id. There is no fallback between providers.
+#
+# To make a real file:
+#   1. Copy this file somewhere outside the repository and point NEXUS_LLM_MODELS_FILE at it.
+#   2. Replace each placeholder with a model id shown in YOUR provider account, and set
+#      verified_on to the day you checked it. Free tiers, limits and model lists change without
+#      notice; a free tier is not guaranteed capacity.
+#   3. Set the provider key in the environment: NEXUS_LLM_GROQ_API_KEY and/or
+#      NEXUS_LLM_GEMINI_API_KEY. A route whose provider has no key answers 503.
+#   4. Restart the API. A bad file stops startup with every problem listed.
+#
+# Privacy: groq and gemini are EXTERNAL providers. A workspace can use them only after an owner or
+# admin sets "external_inference_enabled": true in the workspace settings. Do not send confidential,
+# sensitive or personal data to an unpaid Gemini tier: its terms allow use of the content to
+# improve products and review by people.
+#
+# Keys per [[models]] entry:
+#   alias              lowercase name clients use (a-z, 0-9, '-')
+#   provider           groq | gemini | ollama | fake   (fake is offline and refused in
+#                      staging/production; ollama is the deployment's own local server, G2.7)
+#   model              the provider's model id
+#   max_output_tokens  upper bound for one answer; client requests are clamped to it
+#   verified_on        date you verified the id (required for groq and gemini)
+#   output_cap_param   optional: "max_completion_tokens" (default) or "max_tokens"
+#   temperature        optional: true lets clients send a temperature (default false)
+#   think              optional, ollama only (G2.11): sends Ollama's `think` flag. Set
+#                      `think = false` for hybrid reasoning models such as qwen3, or the
+#                      output budget is spent on hidden reasoning. Unset = not sent.
+#   tier               optional (G2.12): "standard" (default) or "quality". A quality route is
+#                      used only when a request names its alias AND the workspace has set
+#                      quality_models_enabled = true (owner/admin, PATCH /v1/tenant). It can never
+#                      be NEXUS_RAG_MODEL_ALIAS (startup refuses it). See ADR-0034.
+#   timeout_seconds    optional (G2.13): this route's total deadline, 1-600 seconds. Default:
+#                      NEXUS_LLM_REQUEST_TIMEOUT_SECONDS (60). Timeouts answer 504.
+#   context_window     optional (Phase 2): the model's context in tokens (informational).
+#   input_price_microusd_per_mtok / output_price_microusd_per_mtok
+#                      optional (Phase 2): whole micro-US-dollars per million tokens, both or
+#                      neither. Local providers default to 0; external routes without prices
+#                      record no cost ("unknown"), never an estimate. Check your provider's
+#                      current prices yourself; Nexus cannot verify them.
+#   fallback           optional (Phase 2): another alias tried once when this route's provider is
+#                      down (unreachable, 5xx, circuit open). Local routes may only fall back to
+#                      local ones, standard routes only to standard ones (ADR-0041).
+#   evidence_chaining  optional (G3.5 follow-up): true declares that the model reliably follows
+#                      instructions combining several sources; document answers then use the
+#                      longer "chained" prompt (docs/rag.md). Default false. Measured here: it
+#                      helps qwen3:14b and lowers llama3.2:3b's results. Set it only after
+#                      measuring your model.
+
+[[models]]
+alias = "fast"
+provider = "groq"
+model = "placeholder-groq-model-id"
+max_output_tokens = 1024
+verified_on = 2026-11-25
+temperature = true
+
+[[models]]
+alias = "general"
+provider = "gemini"
+model = "placeholder-gemini-model-id"
+max_output_tokens = 1024
+verified_on = 2026-11-25
+
+# Local Ollama (G2.7, G2.12): the default answer model and the opt-in quality model. The quality
+# model needs deploy/compose/ollama-quality.override.yml (16g) and its own pull job.
+[[models]]
+alias = "local"
+provider = "ollama"
+model = "llama3.2:3b"
+max_output_tokens = 512
+temperature = true
+
+[[models]]
+alias = "quality"
+provider = "ollama"
+model = "qwen3:14b"
+max_output_tokens = 512
+temperature = true
+think = false
+tier = "quality"
+evidence_chaining = true
+# G2.13: its own deadline (measured p95 up to about 44 s at concurrency 2 on CPU); local keeps 60 s.
+timeout_seconds = 120
+
+# Offline, deterministic model for local demos and tests. Not external: works without the opt-in.
+[[models]]
+alias = "echo"
+provider = "fake"
+model = "echo"
+max_output_tokens = 256

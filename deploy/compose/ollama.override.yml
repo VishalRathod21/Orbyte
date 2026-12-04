@@ -1,0 +1,104 @@
+# Local LLM inference with Ollama (G2.7, ADR-0030). Opt-in: add this file to the compose command.
+#
+# 1. Download the model once (needs network; verifies the pinned weights digest):
+#    docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/ollama.override.yml \
+#      --env-file .env --profile llm-models run --rm ollama-model-pull
+# 2. Start the stack with it (add a models file with an `ollama` route, see docs/rag.md):
+#    docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/ollama.override.yml \
+#      -f <your models-file override> --env-file .env --profile app up -d
+#
+# Isolation: `ollama` sits only on `llm_net`, an internal network: no route out of it and no host
+# port, so the inference server cannot reach the internet or be reached from the host or LAN. Only
+# the api joins it (Nexus' gateway is the only client). The pull job is the only container that
+# downloads, on the default network, and it is never started by `up`.
+#
+# Resources: the 3B model needs about 3 GB of RAM while loaded (see docs/rag-answer-quality.md);
+# check the limits below against your machine. The opt-in quality model (qwen3:14b) needs its own
+# profile with a 16g limit: ollama-quality.override.yml (G2.12). This file's 6g stays the default.
+
+x-ollama-image: &ollama-image
+  # Official image, pinned by digest (multi-arch index of ollama/ollama:0.40.17).
+  image: ollama/ollama:0.40.17@sha256:ccc42bcd3d5fcf7ab0d532b300382154e1a4da56fc666bdb313b78ebdd912754
+
+services:
+  ollama:
+    <<: *ollama-image
+    profiles: [app]
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      # One model, one request at a time: memory stays at the measured single-request level.
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: 30m
+      # G2.12: no ollama.com cloud features. Verified on this image: "Ollama cloud disabled: true",
+      # the startup calls to ollama.com (cloud model cache) stop, local models still load and
+      # answer. llm_net has no route out anyway; this removes the attempts themselves.
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - ollama_models:/root/.ollama
+    networks: [llm_net]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    # G2.7 workstation measurement (docs/rag-answer-quality.md): llama3.2:3b Q4_K_M with
+    # num_ctx 8192 holds ~3.8 GB of anonymous memory (weights ~2.0 GB, KV cache ~0.9 GB, buffers);
+    # a 4g limit was hit constantly. 6g leaves headroom; lower NEXUS_LLM_OLLAMA_NUM_CTX on small hosts.
+    mem_limit: 6g
+
+  ollama-model-pull:
+    <<: *ollama-image
+    # One-off job: never started by `up --profile app`. Downloads the pinned model into the volume,
+    # then checks that the weights blob is exactly the pinned digest.
+    profiles: [llm-models]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        set -e;
+        ollama serve >/tmp/serve.log 2>&1 &
+        for i in $$(seq 1 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done;
+        ollama pull "$$NEXUS_OLLAMA_MODEL";
+        test -f "/root/.ollama/models/blobs/sha256-$$NEXUS_OLLAMA_MODEL_SHA256"
+        || { echo "model weights do not match the pinned digest"; exit 1; };
+        echo "OK $$NEXUS_OLLAMA_MODEL weights sha256:$$NEXUS_OLLAMA_MODEL_SHA256";
+        ollama list
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      NEXUS_OLLAMA_MODEL: llama3.2:3b
+      # The model layer of registry.ollama.ai/library/llama3.2:3b (2,019,377,376 bytes, Q4_K_M).
+      NEXUS_OLLAMA_MODEL_SHA256: dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff
+    volumes:
+      - ollama_models:/root/.ollama
+    networks: [default]
+    restart: "no"
+
+  api:
+    networks: [default, qdrant_net, llm_net]
+    environment:
+      NEXUS_LLM_OLLAMA_URL: http://ollama:11434
+
+  # Phase 5 (ADR-0044): agent runs call the local model through the gateway's system path.
+  agent-worker:
+    networks: [default, qdrant_net, llm_net]
+    environment:
+      NEXUS_LLM_OLLAMA_URL: http://ollama:11434
+
+  # Milestone 2.1: approval resumes continue runs on their own worker, with the same model.
+  agent-resume-worker:
+    networks: [default, qdrant_net, llm_net]
+    environment:
+      NEXUS_LLM_OLLAMA_URL: http://ollama:11434
+
+networks:
+  # internal: no route out of the network and no host port publishing.
+  llm_net:
+    internal: true
+
+volumes:
+  ollama_models:

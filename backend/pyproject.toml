@@ -17,6 +17,20 @@ dependencies = [
   "celery>=5.4,<6",
   "aioboto3>=13.2,<16",
   "structlog>=24.4,<26",
+  # M1 identity & security
+  "pyjwt[crypto]>=2.9,<3",       # EdDSA (Ed25519) access tokens; pulls in `cryptography`
+  "argon2-cffi>=23.1,<26",       # Argon2id password hashing
+  "email-validator>=2.2,<3",     # pydantic EmailStr
+  "uuid-utils>=0.9,<1",          # UUIDv7 primary keys (stdlib uuid7 only arrives in Python 3.14)
+  # P0a vector store (ADR-0022); imported only by nexus.core.vectorstore
+  "qdrant-client>=1.20,<2",
+  # LLM gateway provider calls (task G1, ADR-0024); already locked through qdrant-client
+  "httpx>=0.27,<1",
+  # Local CPU embeddings (task G2.3, ADR-0026): exact version approved by the G2.3 benchmark.
+  # Imported lazily, only by the processes that embed (api queries, ingest-worker).
+  "fastembed==0.9.1",
+  # Model download job only (pinned revision); already locked through fastembed.
+  "huggingface-hub>=1.0,<2",
 ]
 
 [project.scripts]
@@ -36,7 +50,19 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling>=1.25"]
+# Milestone 7.2: the build backend and every one of its dependencies, as exact wheels with sha256
+# fragments (hatchling 1.33.0 built nexus-backend:m5). uv.lock does not lock build dependencies,
+# and `uv sync --frozen` (the Dockerfile) does not carry hashes from build constraints, so they
+# are pinned here, where every build front end reads them. `require-build-hashes` in [tool.uv]
+# makes uv refuse any build dependency without a matching hash.
+requires = [
+  "hatchling @ https://files.pythonhosted.org/packages/32/64/4afe5dd77b2939a93e8c9513f8082dbd049ecba9c1484a379a0f6ae29d6b/hatchling-1.33.0-py3-none-any.whl#sha256=415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d",
+  "trove-classifiers @ https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl#sha256=8b1ff4f9c191b1040b71c37f1e445ab99732911e3cd91de52838453a854d7a17",
+  "packaging @ https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl#sha256=d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
+  "pathspec @ https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl#sha256=a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+  "pluggy @ https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl#sha256=7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
+  "tomlkit @ https://files.pythonhosted.org/packages/da/46/7d84138a60a8bd796825b2d38ebe92d0d16501ca57d501b7c5d677401bbc/tomlkit-0.15.2-py3-none-any.whl#sha256=05562412163a3037b94497385fb7f9204c637bc605af7a48199e41cf2272f437",
+]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -44,6 +70,10 @@ packages = ["src/nexus"]
 
 [tool.uv]
 default-groups = ["dev"]
+# Milestone 7.2: refuse any build dependency without a matching sha256 (the pins are in
+# [build-system] requires). Experimental in uv 0.13.9, the version the Dockerfile pins; it
+# prints a warning.
+require-build-hashes = true
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
@@ -61,13 +91,20 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S608", "PLR2004", "PLC0415"]
-"migrations/**" = ["N999"]
+"tests/**" = ["S101", "S105", "S106", "S608", "PLR2004", "PLC0415", "TID251", "PLR0917"]
 # Role-specific imports are deferred on purpose: `nexus api` must not import Celery, etc.
 "src/nexus/cli.py" = ["PLC0415"]
+# Infrastructure layers allowed to touch SQLAlchemy's async engine API directly (ADR-0011).
+"src/nexus/core/**" = ["TID251"]
+"migrations/**" = ["N999", "TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
+
+# ADR-0011: application code gets sessions only via nexus.core.tenancy (scoped/preauth).
+# import-linter can't target sub-packages of external libraries, so ruff enforces this one.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"sqlalchemy.ext.asyncio".msg = "Use nexus.core.tenancy (TenantDatabase.scoped/preauth; AsyncSession re-export). Raw engines/session factories bypass tenant context (ADR-0011)."
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
@@ -142,4 +179,34 @@ source_modules = ["nexus.core"]
 forbidden_modules = ["fastapi", "starlette", "celery"]
 allow_indirect_imports = true
 
-# M1+: add an `independence` contract over nexus.modules.* once the first modules exist.
+[[tool.importlinter.contracts]]
+name = "Only core infrastructure may use the engine module (all access via nexus.core.tenancy)"
+type = "forbidden"
+source_modules = [
+  "nexus.api", "nexus.tasks", "nexus.modules", "nexus.main", "nexus.worker", "nexus.cli",
+]
+forbidden_modules = ["nexus.core.db"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Only the audit module may obtain the tenant-less audit-only capability"
+type = "forbidden"
+source_modules = [
+  "nexus.api", "nexus.tasks", "nexus.main", "nexus.worker", "nexus.cli",
+  "nexus.modules.identity",
+]
+forbidden_modules = ["nexus.core.audit_capability"]
+allow_indirect_imports = true
+
+# ADR-0022: one Qdrant entry point. (ruff's banned-api can't express this: src/nexus/core/**
+# already ignores TID251.) tests/unit/test_vectorstore.py enforces the same rule by AST scan.
+[[tool.importlinter.contracts]]
+name = "Only nexus.core.vectorstore may import qdrant_client"
+type = "forbidden"
+source_modules = [
+  "nexus.api", "nexus.tasks", "nexus.modules", "nexus.main", "nexus.worker", "nexus.cli",
+  "nexus.core",
+]
+forbidden_modules = ["qdrant_client"]
+ignore_imports = ["nexus.core.vectorstore -> qdrant_client"]
+allow_indirect_imports = true

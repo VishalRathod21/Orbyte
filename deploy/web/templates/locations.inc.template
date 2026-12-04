@@ -1,0 +1,133 @@
+# Locations of the Nexus site. Rendered by entrypoint.sh; included by the site's server block.
+# ${...} values are filled in at startup; $name values are nginx variables.
+
+# Re-resolve the API's address while running, so an API container that restarts with a new
+# address is found again, and `web` starts (and stays alive) even when the API is down.
+resolver ${NEXUS_WEB_RESOLVER} valid=10s ipv6=off;
+resolver_timeout 3s;
+set $nexus_api "http://${NEXUS_WEB_API_UPSTREAM}";
+
+# ----------------------------------------------------------------------------------- liveness
+# Liveness of this web server only. It says nothing about the API or its dependencies.
+location = /_web/healthz {
+    access_log off;
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    return 200 '{"status":"ok","service":"web"}';
+}
+
+# ----------------------------------------------------------------------------------- API
+# The API contract is passed through unchanged: method, path, query, headers, body, status.
+# Document upload: the only large request. Streamed to the API (no buffering to disk), so upload
+# progress in the browser is real and cancelling closes the upstream request.
+location = /v1/documents {
+    client_max_body_size ${NEXUS_WEB_MAX_UPLOAD_BYTES};
+    proxy_request_buffering off;
+    error_page 413 = @document_too_large;
+    include /tmp/nexus-web/inc/proxy.inc;
+}
+
+location ^~ /v1/ {
+    error_page 413 = @body_too_large;
+    include /tmp/nexus-web/inc/proxy.inc;
+}
+
+# Backend readiness, for the app's "some services are unavailable" banner (each open tab asks
+# once a minute). One readiness check touches the database, Redis, the broker and Qdrant, so the
+# answer is shared for 5 seconds: however many clients ask, the API checks at most once per
+# 5 s. Not rate-limited per address on purpose: a whole office behind one address must not see
+# a false warning. The API's /healthz is not exposed (nothing outside the stack needs it).
+location = /readyz {
+    proxy_cache nexus_readyz;
+    proxy_cache_key readyz;
+    proxy_cache_valid 200 503 5s;
+    proxy_cache_lock on;
+    proxy_cache_methods GET HEAD;
+    # A shared answer has no single request id.
+    proxy_hide_header X-Request-ID;
+    include /tmp/nexus-web/inc/proxy.inc;
+}
+
+# Public keys for verifying access tokens (JWKS).
+location ^~ /.well-known/ {
+    include /tmp/nexus-web/inc/proxy.inc;
+}
+
+# Errors produced by this proxy itself (the API's own error bodies pass through untouched), in
+# the API's problem+json format so the app shows its normal error state.
+location @api_unreachable {
+    internal;
+    default_type application/problem+json;
+    include /tmp/nexus-web/inc/headers-api.inc;
+    add_header Cache-Control "no-store" always;
+    add_header X-Request-ID $nexus_request_id always;
+    return 502 '{"type":"about:blank","title":"Bad Gateway","status":502,"detail":"The Orbyte API is not reachable.","request_id":"$nexus_request_id"}';
+}
+
+location @api_timeout {
+    internal;
+    default_type application/problem+json;
+    include /tmp/nexus-web/inc/headers-api.inc;
+    add_header Cache-Control "no-store" always;
+    add_header X-Request-ID $nexus_request_id always;
+    return 504 '{"type":"about:blank","title":"Gateway Timeout","status":504,"detail":"The Orbyte API did not answer in time.","request_id":"$nexus_request_id"}';
+}
+
+# An upload over the limit, refused here before it reaches the API. Same status, title, detail
+# and code as the API's own answer for this case, so the app shows the same message.
+location @document_too_large {
+    internal;
+    default_type application/problem+json;
+    include /tmp/nexus-web/inc/headers-api.inc;
+    add_header Cache-Control "no-store" always;
+    add_header X-Request-ID $nexus_request_id always;
+    return 413 '{"type":"about:blank","title":"Content Too Large","status":413,"detail":"The document exceeds the maximum size of 10 MiB","code":"document_too_large","request_id":"$nexus_request_id"}';
+}
+
+location @body_too_large {
+    internal;
+    default_type application/problem+json;
+    include /tmp/nexus-web/inc/headers-api.inc;
+    add_header Cache-Control "no-store" always;
+    add_header X-Request-ID $nexus_request_id always;
+    return 413 '{"type":"about:blank","title":"Content Too Large","status":413,"detail":"The request body is larger than this server accepts.","request_id":"$nexus_request_id"}';
+}
+
+# ----------------------------------------------------------------------------------- static
+# Hashed build output: the name changes whenever the content does, so cache it for a year.
+# A missing file is a real 404, never the app's HTML (a stale tab then reloads; see docs).
+location ^~ /assets/ {
+    include /tmp/nexus-web/inc/headers-app.inc;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    try_files $uri =404;
+}
+
+# Never serve dotfiles.
+location ~ /\. {
+    return 404;
+}
+
+# Anything else that names a file (favicon.svg, theme-init.js): serve it or answer 404.
+# These names are not hashed, so browsers revalidate them on every use.
+location ~* "\.[a-z0-9]{1,8}$" {
+    include /tmp/nexus-web/inc/headers-app.inc;
+    add_header Cache-Control "no-cache" always;
+    try_files $uri =404;
+}
+
+# Every other path is an application route: answer with the app, which routes in the browser.
+# (An internal rewrite, so the document is always served by the location below.)
+location / {
+    rewrite ^ /index.html last;
+}
+
+# The app's HTML document. It names the current hashed assets, so it must never be reused
+# without asking (`no-cache`). Each response carries a fresh style nonce (csp-html.inc) that is
+# written into the document here; the rewritten body has no ETag, so the browser fetches the
+# 1-2 kB document again on every load.
+location = /index.html {
+    include /tmp/nexus-web/inc/headers-html.inc;
+    add_header Cache-Control "no-cache" always;
+    sub_filter_once on;
+    sub_filter '__NEXUS_CSP_NONCE__' $request_id;
+}

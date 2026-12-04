@@ -1,0 +1,67 @@
+# Orbyte public demo: a LOCAL deletion-ledger store, for a demo that has no external storage
+# account yet. Added by orbyte-demo.ps1 when settings.env has ORBYTE_LOCAL_LEDGER=true.
+#
+# READ THIS: the production stack requires the ledger on a SEPARATE storage service, so that a
+# restored backup can never bring deleted data back. This file satisfies the software's checks
+# (https, a different endpoint, its own bucket and identity, a verified certificate) with a second
+# store on the SAME MACHINE. If this machine's disk is lost, the ledger is lost with it. It is
+# acceptable for a demonstration with sample data and nothing else. Replace it with a real
+# external bucket before holding anything that matters (deploy/backup/README.md).
+#
+# Needs in secrets.env: NEXUS_RETENTION_LEDGER_ACCESS_KEY_ID / _SECRET_ACCESS_KEY (any random
+# values: they are this local store's own identity).
+# Needs in settings.env: NEXUS_RETENTION_LEDGER_ENDPOINT_URL=https://ledger-store:8443,
+# NEXUS_RETENTION_LEDGER_BUCKET, and ORBYTE_LOCAL_LEDGER_TLS_DIR (made by make-certs.py).
+volumes:
+  ledger-backend: {}
+services:
+  ledger-backend:
+    image: chrislusf/seaweedfs:4.50
+    profiles: [app]
+    entrypoint: ["/bin/sh", "/nexus/ledger-store.sh"]
+    environment:
+      S3_LEDGER_ACCESS_KEY: ${NEXUS_RETENTION_LEDGER_ACCESS_KEY_ID:?}
+      S3_LEDGER_SECRET_KEY: ${NEXUS_RETENTION_LEDGER_SECRET_ACCESS_KEY:?}
+      NEXUS_RETENTION_LEDGER_BUCKET: ${NEXUS_RETENTION_LEDGER_BUCKET:?}
+    volumes:
+      - ledger-backend:/data
+      - ../public-demo/local-ledger/ledger-store.sh:/nexus/ledger-store.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cpuset: "${NEXUS_CPUSET:-0,1}"
+    mem_limit: 512m
+  ledger-store:
+    image: nexus-backend:${NEXUS_IMAGE_TAG:?}
+    profiles: [app]
+    entrypoint: ["python", "/front/tls-front.py"]
+    environment:
+      M72_BACKEND: http://ledger-backend:8333
+    volumes:
+      - ../public-demo/local-ledger/tls-front.py:/front/tls-front.py:ro
+      - ${ORBYTE_LOCAL_LEDGER_TLS_DIR:?set ORBYTE_LOCAL_LEDGER_TLS_DIR (make-certs.py)}:/front/tls:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on:
+      ledger-backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl,urllib.request; urllib.request.urlopen('https://127.0.0.1:8443/m72-front-healthz', context=ssl._create_unverified_context(), timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+    cpuset: "${NEXUS_CPUSET:-0,1}"
+    mem_limit: 128m
+  retention-worker:
+    environment:
+      # The retention worker verifies the ledger store's certificate and host name against this CA.
+      AWS_CA_BUNDLE: /run/nexus/local-ledger-ca.crt
+    volumes:
+      - ${ORBYTE_LOCAL_LEDGER_TLS_DIR:?}/ca.crt:/run/nexus/local-ledger-ca.crt:ro
+    depends_on:
+      ledger-store: { condition: service_healthy }

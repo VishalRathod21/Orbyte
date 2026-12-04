@@ -16,7 +16,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from nexus.core.config import MigrationSettings
-from nexus.core.db import Base
+from nexus.core.orm import Base
 
 # M1+: import each module's models here so autogenerate sees them, e.g.
 #   import nexus.modules.identity.models

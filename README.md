@@ -1,101 +1,417 @@
-# Nexus AI
+<p align="center">
+  <img src="frontend/public/og-image.png" alt="Orbyte: your organization's knowledge, connected, verified, and ready" width="820">
+</p>
 
-Enterprise AI Operations & Workflow Platform: a multi-tenant platform for RAG, a multi-provider
-LLM gateway, durable LangGraph agents, MCP tools, guardrails with human approval, evaluation and
-observability.
+# Orbyte
 
-> **Status: Milestone M0 (Foundations) complete.** The platform skeleton is in place: API shell,
-> worker, database roles and migrations, object storage, health probes, CI. Product features start
-> in M1. See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the architecture and
-> roadmap, and [docs/adr/](docs/adr/) for the key decisions.
+**A private AI knowledge workspace you host yourself: answers grounded in your own documents,
+with citations, agents under human approval, and an audit trail.**
 
-## Repository layout
+Orbyte is a multi-tenant platform for retrieval-augmented generation (RAG). A team uploads its
+documents, asks questions, and gets answers built only from passages retrieved from its own
+workspace, each with the source it came from. When the documents do not hold the answer, Orbyte
+says so instead of guessing. It runs entirely on your own machine with local models: by default
+nothing is sent to an outside AI provider.
 
+> **Status (2026-12-05): release candidate RC1, accepted as a _local_ release candidate with
+> documented limitations.** Everything here was built and verified on one workstation.
+> **There is no publicly reachable demo yet** (see [Public demo](#public-demo)), and the project
+> is not claimed to be production-ready.
+
+---
+
+## Contents
+
+[Why](#why-orbyte) · [Features](#features) · [Architecture](#architecture) ·
+[Technology](#technology-stack) · [Request flow](#request-and-data-flow) ·
+[Security](#multi-tenant-security-and-workspace-isolation) · [RAG pipeline](#rag-pipeline-and-models) ·
+[Agents](#agents-approvals-and-recovery) · [Quick start](#quick-start) ·
+[Configuration](#configuration) · [Running it](#running-with-docker-compose) ·
+[Public demo](#public-demo) · [Backups](#backup-and-restore) ·
+[Testing](#testing-and-validation) · [Limitations](#known-limitations) ·
+[Roadmap](#roadmap) · [License](#license-and-contributing)
+
+## Why Orbyte
+
+Teams want to ask questions of their own documents without handing those documents to a
+third party, and without an assistant that invents answers. Three things make that hard:
+
+- **Trust in the answer.** A fluent answer that the documents do not support is worse than no
+  answer. Orbyte builds answers only from retrieved passages, checks them against those passages,
+  shows the sources, and declines when the evidence is missing.
+- **Keeping workspaces apart.** Several teams on one installation must never see each other's
+  data. Orbyte enforces this in the database itself, not only in application code.
+- **Letting software act safely.** An agent that can call tools needs limits, human approval for
+  anything with side effects, and a guarantee that a crash never repeats an action.
+
+## Features
+
+| Area | What it does |
+|---|---|
+| **Knowledge bases** | Upload plain-text and Markdown documents (up to 10 MiB). They are split, embedded on the CPU by a local model, screened for instruction-like text, and can be quarantined, re-indexed or deleted. |
+| **Grounded RAG** | Answers come only from the asking workspace's passages, with numbered citations you can open. Unsupported answers are declined (`insufficient_evidence` / `no_evidence`). Saved conversations and streamed answers. |
+| **Model gateway** | One gateway to local models through Ollama (external providers only if an operator configures them), with per-route deadlines, a circuit breaker, budgets and a usage ledger. |
+| **Agents** | Workspace-defined assistants: `rag_qa` (retrieve, then answer) and `tool_loop` (plan, act, repeat) with step, tool-call and time limits, checkpoints and events. |
+| **Tools** | Tools from MCP servers that the operator registers, with an allow-list per agent and schema validation of arguments. |
+| **Governance** | Tools that need approval pause the run until a person with the approval permission decides. Retention schedules, legal holds, user erasure, and a deletion ledger so a restored backup deletes again what was deleted. |
+| **Audit** | Security-relevant events (sign-ins, uploads, trust changes, agent runs, approvals, purges) recorded per workspace and shown in the app. |
+| **Evaluations** | Datasets, evaluation runs and stored results for retrieval and answer quality. |
+| **Observability** | Health and readiness endpoints, JSON logs with request correlation, an optional Prometheus `/metrics` endpoint, and a read-only operational check that a scheduler can alert on. |
+| **Access** | Sessions, invitations by link, six roles (owner, admin, developer, member, approver, viewer), API keys with a role and an expiry. |
+
+## Architecture
+
+One host, Docker Compose. Only the web server has a published port.
+
+```mermaid
+flowchart LR
+    B([Browser]) -- HTTPS --> W[web<br/>nginx: app + same-origin proxy]
+    W -- "/v1, /readyz" --> A[api<br/>FastAPI]
+
+    subgraph workers [Background workers - Celery]
+        WK[worker<br/>scheduler tick, reconciler]
+        IW[ingest-worker<br/>split, embed, screen]
+        AW[agent-worker<br/>agent runs, evaluations]
+        RW[agent-resume-worker<br/>runs after an approval]
+        RT[retention-worker<br/>purges, deletion ledger]
+        BT[beat<br/>one scheduler]
+    end
+
+    A --> PG[(PostgreSQL 16<br/>row-level security)]
+    A --> RD[(Redis<br/>rate limits, leases)]
+    A --> MQ[[RabbitMQ<br/>task queues]]
+    A --> QD[(Qdrant<br/>vectors, internal network)]
+    A --> S3[(SeaweedFS<br/>uploaded files, S3 API)]
+    A --> OL[Ollama<br/>llama3.2:3b, internal network]
+
+    MQ --> WK & IW & AW & RW & RT
+    BT --> MQ
+    IW --> PG & QD & S3
+    AW --> PG & QD & OL
+    RW --> PG & OL
+    RT --> PG & QD & S3
+    RT -- "write-ahead purge intents (HTTPS)" --> LG[(Deletion ledger<br/>separate S3 store)]
 ```
-backend/                 Python 3.12 backend (FastAPI + Celery), managed with uv
-  src/nexus/
-    cli.py               single entrypoint: nexus api | worker | beat | migrate
-    main.py              FastAPI app factory (no migrations on startup)
-    worker.py            Celery app: RabbitMQ broker, Redis results, dead-letter queues
-    api/                 HTTP adapters: health probes, error handling, request context, /v1
-    tasks/               Celery task adapters (async_task bridge, system tasks)
-    modules/             bounded contexts (identity, knowledge, gateway, ...) from M1 on
-    core/                shared kernel: config, logging, db, health, async runner, storage, DI
-  migrations/            Alembic (async), run as nexus_owner
-  tests/unit             fast, no Docker
-  tests/integration      Testcontainers: Postgres+pgvector, Redis, RabbitMQ, SeaweedFS
-deploy/
-  docker/                backend.Dockerfile (multi-stage, non-root, read-only-rootfs compatible)
-  compose/               docker-compose.yml (profiles: infra, app) + SeaweedFS scripts
-  postgres/              bootstrap.sql (roles, privileges, extensions) + initdb hook
-docs/                    implementation plan, ADRs, configuration reference
-scripts/generate_env.py  creates .env with random local secrets
-frontend/                Next.js admin console (M8)
-evals/datasets/          golden datasets (M7)
+
+- **One origin.** The browser talks only to `web`, which serves the built app and forwards
+  `/v1/…` to the API. There is no second origin and no CORS.
+- **Internal networks.** Qdrant and Ollama sit on networks with no route out.
+- **Separate roles per process.** The API never runs migrations; the retention worker is the only
+  process with purge credentials; approval resumes have their own worker so they are never queued
+  behind new runs.
+
+Design decisions are recorded in 48 architecture decision records in [docs/adr/](docs/adr/).
+
+## Technology stack
+
+| Layer | Technology |
+|---|---|
+| Backend | Python 3.12, FastAPI, Pydantic 2, SQLAlchemy 2 (async) with asyncpg, Alembic, structlog |
+| Background work | Celery 5 on RabbitMQ 4.0, Redis 7.4 for locks, leases, rate limits and results |
+| Data | PostgreSQL 16 (row-level security, `citext`, `pgvector` extension), Qdrant 1.20 for vectors, SeaweedFS 4.50 for files (S3 API) |
+| Models | Ollama 0.40 with `llama3.2:3b` (default); `qwen3:14b` as an opt-in profile for tool-using agents; FastEmbed 0.9.1 (ONNX Runtime) with `BAAI/bge-small-en-v1.5`, 384 dimensions |
+| Security | Argon2id password hashing, Ed25519-signed access tokens, opaque refresh tokens, CSRF tokens |
+| Frontend | React 18, TypeScript 5.9, Vite 6, Tailwind CSS 3, TanStack Query, React Router 7 |
+| Edge | nginx (non-root), TLS, strict Content-Security-Policy |
+| Tooling | uv, Ruff, mypy (strict), import-linter, pytest, Testcontainers, Vitest, Playwright, gitleaks |
+| Packaging | Docker (multi-stage, non-root, read-only root file system), Docker Compose |
+
+The agent runtime is the project's own (bounded steps, checkpoints in PostgreSQL); it does not
+use LangGraph.
+
+## Request and data flow
+
+**Asking a question**
+
+```mermaid
+sequenceDiagram
+    participant U as Browser
+    participant W as web (nginx)
+    participant A as api
+    participant Q as Qdrant
+    participant P as PostgreSQL
+    participant M as Ollama
+    U->>W: POST /v1/rag/query (session, CSRF)
+    W->>A: forward (same origin, real client address)
+    A->>P: authenticate, set workspace context (RLS)
+    A->>A: embed the question (local model)
+    A->>Q: search this workspace's vectors only
+    A->>P: load the passages (trusted documents only)
+    A->>M: answer from the passages inside source blocks
+    A->>A: validate the answer against its citations
+    A->>P: usage and audit records
+    A-->>U: answer + citations, or a decline
 ```
 
-## Prerequisites
+**Uploading a document:** the API stores the file in object storage and a row in PostgreSQL,
+then publishes a task. The ingest worker splits it, embeds the chunks, screens them, and writes
+vectors to Qdrant. The document shows "Queued", then "Ready".
 
-- Docker with Compose v2
-- [uv](https://docs.astral.sh/uv/) (installs Python 3.12 dependencies from `backend/uv.lock`)
-- Python 3.12 (only needed to run `scripts/generate_env.py` and host-based development)
+## Multi-tenant security and workspace isolation
 
-## Quick start (everything in containers)
+- **Row-level security, enabled and forced,** on every table that holds workspace data (48
+  tables). Even the table owner cannot read across workspaces, and the application connects as a
+  role that cannot bypass it.
+- Each request and each background task runs in exactly one workspace's context. Vectors and
+  files are separated per workspace as well.
+- **Sessions:** short-lived signed access tokens; refresh tokens in `Secure`, `HttpOnly`,
+  `SameSite=Strict` cookies; CSRF tokens; revocation is immediate and final.
+- **Rate limits:** 30 sign-ins a minute per address, 5 sign-ups an hour, with growing delays for
+  repeated failures. Self sign-up is off by default.
+- **The web surface:** one public entry point, TLS, HSTS, a strict CSP, requests for any other
+  host name refused, API documentation pages off in production.
+- **Secrets:** generated on the machine; no default passwords; the stack refuses to start when one
+  is missing.
+
+More: [docs/release/SECURITY.md](docs/release/SECURITY.md),
+[docs/identity-and-access.md](docs/identity-and-access.md),
+[docs/security-headers.md](docs/security-headers.md).
+
+> **Weak spot, stated plainly:** document screening for prompt injection is rule-based and caught
+> 7 % of independently written attacks in the project's own evaluation. Treat uploaded documents
+> as untrusted.
+
+## RAG pipeline and models
+
+1. **Ingestion:** split into chunks → embed with `BAAI/bge-small-en-v1.5` on the CPU → screen →
+   store text in PostgreSQL and vectors in Qdrant.
+2. **Retrieval:** embed the question, search only this workspace's vectors, skip quarantined
+   documents, apply a relevance threshold.
+3. **Answer:** the model sees the passages as untrusted data inside source blocks and must cite
+   them; a decline uses a fixed marker.
+4. **Validation:** cited sentences are checked against their sources before the answer is returned.
+
+Model routes are configuration files, not code:
+
+| Profile | Models file | Models | Memory for the whole stack |
+|---|---|---|---|
+| Public demo | [`deploy/llm/models.public-demo.toml`](deploy/llm/models.public-demo.toml) | `llama3.2:3b` only | about 5.4 GiB with two users |
+| Workstation | [`deploy/llm/models.workstation-qwen.toml`](deploy/llm/models.workstation-qwen.toml) | plus `qwen3:14b` | about 13 GiB |
+
+External model providers are off unless an operator configures them, and agents never use
+external or quality-tier models regardless of workspace settings
+([ADR-0044](docs/adr/0044-agent-runtime.md)). Details: [docs/rag.md](docs/rag.md),
+[docs/llm-gateway.md](docs/llm-gateway.md), [docs/rag-trust.md](docs/rag-trust.md).
+
+## Agents, approvals and recovery
+
+- **Limits per agent:** steps, tool calls, wall-clock time, output tokens.
+- **Approvals:** a tool marked as needing approval pauses the run. A person with the approval
+  permission approves or rejects; the decision is audited.
+- **Exactly-once side effects:** an approved call is claimed in the database before it is sent,
+  so it is sent once even if two workers overlap or one crashes. If its outcome is unknown, that
+  is recorded for a person to check; it is never silently repeated.
+- **Recovery:** a worker killed mid-run resumes at the last checkpoint. A lost queue message is
+  re-sent by a reconciler (after about 3 minutes for a queued run).
+
+**Approval limitation.** Tool-using agents need `qwen3:14b`, which does not fit a 12 GB host.
+The public-demo profile therefore has **no live approvals and no tool servers**; the app shows a
+clearly labelled, **pre-recorded** demonstration made on a workstation instead
+(`frontend/public/demo/approval-demonstration.webm`). Approvals are live in the workstation
+profile. Details: [docs/agents.md](docs/agents.md), [docs/tools.md](docs/tools.md).
+
+## Quick start
+
+Prerequisites: Docker with Compose v2, [uv](https://docs.astral.sh/uv/) (it manages Python 3.12),
+and Node.js 20 for the frontend.
 
 ```bash
-python scripts/generate_env.py   # creates .env with random secrets (git-ignored); use python3 on Linux/macOS
+git clone https://github.com/VishalRathod21/Orbyte.git && cd Orbyte
 
-# full stack: infra + migrate (one-off) + api + worker + beat
+# 1. Secrets: a new .env with random values (never commit it)
+uv run --project backend python scripts/generate_env.py
+
+# 2. Development stack: database, queues, storage, vector store, API and workers
 docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app up -d --build --wait
 
-curl http://localhost:8080/healthz   # liveness
-curl http://localhost:8080/readyz    # readiness: database, redis, broker
+curl http://localhost:8080/healthz     # the API answers
+curl http://localhost:8080/readyz      # database, Redis, broker and Qdrant answer
+
+# 3. The app
+cd frontend && npm ci && npm run dev    # http://127.0.0.1:5173
 ```
 
-| Service | URL (host) |
+The embedding model and the answer model are downloaded once by their own jobs; see
+[docs/documents.md](docs/documents.md) and [docs/rag-answer-quality.md](docs/rag-answer-quality.md).
+Without an answer model the app still works: Ask returns the retrieved passages and says no model
+is configured.
+
+> **Naming.** The product is Orbyte. Commands, settings and image names keep the earlier `nexus`
+> name on purpose (the `nexus` command, `NEXUS_*` variables, `nexus-backend`, `nexus-web`): they
+> are identifiers that existing installations depend on.
+
+## Configuration
+
+Nothing secret lives in the repository. Use the example files:
+
+| File | For |
 |---|---|
-| API (`/docs` in local env) | http://localhost:8080 |
-| RabbitMQ management | http://localhost:15672 (user `nexus`, password from `.env`) |
-| S3 (SeaweedFS) | http://localhost:8333 |
-| PostgreSQL | localhost:5432 (`nexus_app` / `nexus_owner`, passwords from `.env`) |
+| [`.env.example`](.env.example) | every secret and local setting; `scripts/generate_env.py` fills it with random values |
+| [`deploy/compose/prod.env.example`](deploy/compose/prod.env.example) | non-secret production settings (host name, TLS mode, bind address) |
+| [`deploy/public-demo/settings.env.example`](deploy/public-demo/settings.env.example) | the public-demo profile on a workstation |
+| [`deploy/public-demo/secrets.additions.example`](deploy/public-demo/secrets.additions.example) | the two deletion-ledger keys to add by hand |
+| [`deploy/public-demo/offsite.env.example`](deploy/public-demo/offsite.env.example), [`backup-store.env.example`](deploy/public-demo/backup-store.env.example) | where encrypted backup copies go |
 
-Stop the stack: `... --profile app down` (keeps data). Delete the data too: `... --profile app
-down -v`.
+Every variable is described in [docs/configuration.md](docs/configuration.md).
 
-## Host-based development (infra in containers, code on the host)
+## Running with Docker Compose
+
+**Production-like stack** (TLS, Secure cookies, one published port):
+[docs/deployment.md](docs/deployment.md) and the operator's runbook
+[docs/amd64-runbook.md](docs/amd64-runbook.md), where every step is marked as rehearsed or not.
+
+**The public-demo profile on a Windows workstation** uses one script
+([deploy/public-demo/README.md](deploy/public-demo/README.md)):
+
+```powershell
+$S = 'deploy\public-demo\orbyte-demo.ps1'; $H = 'C:\ProgramData\Orbyte'      # settings folder, outside the repository
+powershell -NoProfile -ExecutionPolicy Bypass -File $S config -OrbyteHome $H  # validate; starts nothing
+powershell -NoProfile -ExecutionPolicy Bypass -File $S start  -OrbyteHome $H  # about 60 s, waits until healthy
+powershell -NoProfile -ExecutionPolicy Bypass -File $S check  -OrbyteHome $H  # exit 0 ok, 1 warnings, 2 critical
+powershell -NoProfile -ExecutionPolicy Bypass -File $S stop   -OrbyteHome $H  # about 26 s, data kept
+```
+
+The script never builds, pulls or removes anything, and refuses to bind the site to anything but
+`127.0.0.1`.
+
+**Health checks**
+
+| Check | Meaning |
+|---|---|
+| `GET /_web/healthz` on the site | the web server runs (nothing else) |
+| `GET /readyz` on the site | database, Redis, broker and Qdrant answered |
+| `orbyte-demo.ps1 check` | services, restarts, memory against limits, queues, readiness, backup age, disk |
+
+**Troubleshooting**
+
+| Symptom | Likely cause |
+|---|---|
+| "The Orbyte API is not reachable" (502) | the API is down or starting; run `start`, then `check` |
+| The API container restarts in a loop | a production rule failed at start; its log names the variable |
+| Sign-in answers 429 | more than 30 sign-ins a minute from one address; it clears within the minute |
+| A document stays "Queued" | ingestion is one document at a time; a large one is ahead of it |
+| An agent run stays "running" after a crash | start the stack; the run resumes after its lock lapses (about a minute) |
+
+More: [docs/deployment.md](docs/deployment.md#troubleshooting).
+
+## Public demo
+
+**There is no public demo link yet.** The deployment is prepared and runs on a workstation,
+bound to `127.0.0.1`. Publishing it needs a tunnel that the network's administrator has to
+enable, and that has not happened. A link will be added here only after it has been checked from
+an independent outside connection.
+
+What to expect when it exists:
+
+- **It runs on one workstation, not in a cloud.** It is reachable only while that machine is
+  powered on, online and running Docker. There is no uptime promise.
+- **Sign-up is closed.** Visitors see the product pages; an account needs an invitation.
+- **Live:** sign-in, uploads, grounded answers with citations, document agents, the audit log.
+- **Not live:** approvals and tool-using agents. They are shown as a labelled recording.
+- **Slow under load:** one model request at a time on two CPU cores, roughly 3 to 25 seconds an
+  answer.
+- **Sample data only.** Do not upload anything private to a demo.
+
+## Backup and restore
 
 ```bash
-docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile infra up -d --wait
+# a verified dump (checksum, manifest, read back with pg_restore --list)
+python deploy/backup/nexus_backup.py create --dir /var/backups/nexus -- docker compose -f deploy/compose/docker-compose.prod.yml --env-file .env --env-file deploy/compose/prod.env
+# an encrypted copy elsewhere (gpg AES-256; uploaded, downloaded again and compared byte for byte)
+python deploy/backup/nexus_backup_offsite.py upload --dir /var/backups/nexus --endpoint https://<s3-endpoint> --bucket <bucket> --credentials-file <file> --passphrase-file <file>
+```
+
+- Backups are kept 30 days. A backup taken before a deletion still contains the deleted data
+  until it ages out.
+- **Restore:** stop the application, restore into an empty database, migrate, **replay the
+  deletion ledger**, then start. The replay deletes again whatever was deleted after the backup,
+  before any traffic is served.
+- The deletion ledger must live on a **separate** storage service. For a demo without one,
+  [deploy/public-demo/local-ledger/](deploy/public-demo/local-ledger/) runs it on the same machine,
+  which is **not** independent protection and says so.
+
+Full procedure: [deploy/backup/README.md](deploy/backup/README.md).
+
+## Testing and validation
+
+All results below were measured on one workstation (Windows, Docker Desktop on WSL2). Dates are
+when each was last run.
+
+| Suite | Result | Date |
+|---|---|---|
+| Backend unit tests | **2,874 passed**, 0 failed, 2 skipped (an opt-in real-model group) | 2026-12-05 |
+| Backend integration tests (Testcontainers: PostgreSQL, Redis, RabbitMQ, S3) | **1,306 passed**, 0 failed, 2 skipped (an opt-in evaluation group) | 2026-12-03 |
+| Unit suite run inside the release backend image | 2,849 passed, 0 failed, 2 skipped | 2026-12-05 |
+| Frontend unit tests (Vitest) | **426 passed** in 21 files | 2026-12-05 |
+| Production browser tests (Playwright, Microsoft Edge) on the release images | **12 of 12** | 2026-12-05 |
+| Outside-in check of the web server (`scripts/verify_web.py`) | 121 of 121 with TLS at the web server; 119 of 119 behind a TLS proxy | 2026-12-05 |
+| Concurrent workload (12 threads, three workspaces) | 110,799 requests, no stall, no cross-workspace leak | 2026-12-05 |
+| Restore, then deletion-ledger replay, on the release images | 7 of 7 checks | 2026-12-05 |
+| Stack memory with two concurrent users (public-demo profile) | peak 5,358 MiB against a 10 GiB limit | 2026-12-05 |
+
+```bash
 cd backend
-uv sync                          # creates .venv from the lockfile
-uv run nexus migrate             # one-off job (uses NEXUS_DATABASE_MIGRATION_URL)
-uv run nexus api                 # http://127.0.0.1:8000
-uv run nexus worker --pool=solo  # Windows: prefork is not supported, use solo
+uv run pytest tests/unit                              # no Docker needed
+uv run pytest tests/integration -m integration        # needs Docker
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports
+cd ../frontend && npm test && npm run build && npm run size
 ```
 
-The backend reads the repository-root `.env`: its `NEXUS_*` values point at `localhost`. Every
-variable is documented in [docs/configuration.md](docs/configuration.md).
+**Not verified:** a public host; ARM64 on real hardware; an 8 GB laptop; sustained load; an image
+vulnerability scan; the CI workflow in this repository on GitHub's runners.
 
-## Quality checks
+## Known limitations
 
-From `backend/` (or use the `Makefile` on Linux/macOS: `make check`):
+- No public deployment has been verified. One workstation is not high availability.
+- No live approvals or tools in the public-demo profile (a recording instead).
+- Only plain-text and Markdown uploads. One model request at a time on the CPU.
+- Prompt-injection screening is weak. Tool results cannot be cited.
+- No e-mail, no multi-factor sign-in, no single sign-on. Invitations are links you pass on.
+- No agent editor in the app: agents are created through the API.
+- Monitoring is a script and a manual check; the Prometheus and Grafana files are examples that
+  have never been run.
+- Four backend messages still say "Nexus" (the API document title, two tool errors, and the
+  marker screening writes into excerpts).
 
-```bash
-uv run ruff check . && uv run ruff format --check .   # lint + format
-uv run mypy                                           # strict typing (src + tests)
-uv run lint-imports                                   # module-boundary contracts
-uv run pytest tests/unit                              # unit tests (no Docker)
-uv run pytest tests/integration -m integration        # integration tests (Docker required)
-```
+The full list: [docs/release/README.md](docs/release/README.md#known-limitations).
 
-Pre-commit (ruff, mypy, import-linter, gitleaks, hygiene):
+## Roadmap
 
-```bash
-uv run --project backend pre-commit install
-uv run --project backend pre-commit run --all-files
-```
+Only what is genuinely left:
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the following on every push and PR:
-- lint, unit tests and integration tests;
-- an image build with a Trivy scan;
-- a compose smoke test (bring up the `app` profile, check `/readyz`, round-trip a Celery ping).
+1. Enable the tunnel and verify the public demo from outside; add the link here.
+2. Move the deletion ledger and encrypted backup copies to a separate storage provider.
+3. An outside availability probe and alert delivery.
+4. Validate ARM64 on real hardware and the 8 GB laptop profile.
+5. An image vulnerability scan in CI, and a first green CI run on GitHub.
+6. PDF and office document ingestion.
+7. A stronger prompt-injection defence.
+8. An agent editor in the app; citable tool results.
+
+## Documentation
+
+| Guide | Contents |
+|---|---|
+| [docs/release/README.md](docs/release/README.md) | product overview, what is live and what is demo-only, limitations |
+| [docs/release/SECURITY.md](docs/release/SECURITY.md) | security and data handling |
+| [docs/release/DEMO.md](docs/release/DEMO.md) | how to give a demo |
+| [docs/release/RELEASE_NOTES.md](docs/release/RELEASE_NOTES.md) | release notes |
+| [docs/deployment.md](docs/deployment.md), [docs/amd64-runbook.md](docs/amd64-runbook.md) | production stack and operator's runbook |
+| [docs/operations.md](docs/operations.md) | process roles, migrations, operator commands, retention |
+| [docs/configuration.md](docs/configuration.md) | every setting |
+| [docs/api/](docs/api/) | API guide and reference |
+| [docs/adr/](docs/adr/) | architecture decision records |
+
+Some guides refer to validation reports under `docs/reports/`. Those are internal working
+records with machine-specific evidence and are not part of this repository; the results that
+matter are summarised above.
+
+## License and contributing
+
+**This project is currently unlicensed.** No license file has been chosen, which means that by
+default all rights are reserved: you may read the code, but you do not have permission to use,
+copy, modify or distribute it. A license will be added when the owner decides on one.
+
+Issues and suggestions are welcome. Before opening a pull request, run the quality checks above;
+note that a contribution cannot be accepted formally until a license is in place. Please report
+security problems privately to the repository owner rather than in a public issue.

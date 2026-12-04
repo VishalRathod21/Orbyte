@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncpg
 import pytest
 from alembic import command
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 
 from nexus.core.db import create_engine
@@ -99,7 +100,8 @@ async def test_migration_head_applied_and_owned_by_owner(migrated_postgres: Post
     pg = migrated_postgres
     conn = await asyncpg.connect(pg.superuser_dsn)
     try:
-        assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0001"
+        head = ScriptDirectory.from_config(alembic_config(pg.owner_url)).get_current_head()
+        assert await conn.fetchval("SELECT version_num FROM alembic_version") == head
         owner = await conn.fetchval(
             "SELECT tableowner FROM pg_tables WHERE tablename = 'alembic_version'"
         )

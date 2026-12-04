@@ -1,6 +1,7 @@
 # ADR-0004: LiteLLM embedded as a library inside the gateway module
 
-- **Status:** Accepted (implementation in M2)
+- **Status:** Superseded by ADR-0024 (the gateway calls providers through a small `httpx`
+  adapter; LiteLLM is not a dependency)
 - **Date:** 2026-11-21
 
 ## Context

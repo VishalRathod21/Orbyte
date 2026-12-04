@@ -5,11 +5,25 @@
 #   docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app up -d --build
 #
 # Profiles:
-#   infra  postgres+pgvector, redis, rabbitmq, seaweedfs (S3) + bucket init          (~0.8 GB)
-#   app    infra + migrate (one-off job) + api + worker + beat                        (~2 GB)
+#   infra  postgres+pgvector, redis, rabbitmq, seaweedfs (S3) + bucket init, qdrant
+#   app    infra + migrate (one-off job) + api + worker + ingest-worker + beat
+#   models embedding-model-pull: one-off download of the embedding model (needs network). Run it
+#          once before the first ingestion, and again only when the pinned model changes:
+#   docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile models \
+#     run --rm embedding-model-pull
+# Memory: measured, not assumed (docs/reports/p0a-resource-baseline.md).
 # Later milestones add: web (M8), observability (M4), ollama (M2, opt-in).
 #
 # Every host port binds to 127.0.0.1 only and is configurable (NEXUS_HOST_*_PORT).
+# Qdrant (ADR-0022) publishes NO host port and sits only on the internal network `qdrant_net`
+# (no egress). api and worker join both networks: Qdrant via qdrant_net, everything else
+# (including future external providers) via the default network. The api holds only the
+# read-only Qdrant key; the worker holds the admin key.
+#
+# Embeddings (G2.3, ADR-0026): two processes load the local model, each lazily and once: the api
+# (query embedding) and ingest-worker (documents; the only consumer of the ingest queue, one
+# process, one task at a time). Both read the model cache volume read-only and never download.
+# The general worker gets no embedding settings and never loads a model.
 
 name: nexus
 
@@ -29,6 +43,29 @@ x-app-env: &app-env
   NEXUS_S3_REGION: us-east-1
   NEXUS_S3_ACCESS_KEY_ID: ${S3_APP_ACCESS_KEY:?}
   NEXUS_S3_SECRET_ACCESS_KEY: ${S3_APP_SECRET_KEY:?}
+  # Authentication (M1). Signup defaults to disabled; local .env enables it explicitly.
+  NEXUS_SIGNUP_ENABLED: ${NEXUS_CONTAINER_SIGNUP_ENABLED:-false}
+  NEXUS_AUTH_COOKIE_SECURE: ${NEXUS_CONTAINER_AUTH_COOKIE_SECURE:-true}
+  NEXUS_AUTH_ALLOWED_ORIGINS: ${NEXUS_CONTAINER_AUTH_ALLOWED_ORIGINS:-}
+  NEXUS_CSRF_SECRET: ${NEXUS_CSRF_SECRET:?}
+  NEXUS_CSRF_PREVIOUS_SECRETS: ${NEXUS_CSRF_PREVIOUS_SECRETS:-}
+  NEXUS_JWT_KEY_ID: ${NEXUS_JWT_KEY_ID:?}
+  NEXUS_JWT_SIGNING_KEY: ${NEXUS_JWT_SIGNING_KEY:?}
+  NEXUS_JWT_PREVIOUS_PUBLIC_KEYS: ${NEXUS_JWT_PREVIOUS_PUBLIC_KEYS:-}
+
+# Qdrant connection for api/worker. Each service adds its own key and access role (ADR-0022);
+# beat and migrate never get Qdrant settings.
+x-qdrant-url: &qdrant-url
+  NEXUS_QDRANT_URL: http://qdrant:6333
+
+# Embedding settings for the two embedding processes (api, ingest-worker). No secrets.
+x-embedding-env: &embedding-env
+  NEXUS_EMBEDDING_PROVIDER: fastembed
+  NEXUS_EMBEDDING_CACHE_DIR: /models/fastembed
+  # ONNX Runtime threads per inference (G3.5 C). 4 unless measured otherwise on the host.
+  NEXUS_EMBEDDING_THREADS: ${NEXUS_EMBEDDING_THREADS:-4}
+  HF_HUB_OFFLINE: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
 
 x-backend: &backend
   image: nexus-backend:${NEXUS_IMAGE_TAG:-dev}
@@ -52,6 +89,9 @@ services:
       POSTGRES_DB: nexus
       NEXUS_DB_OWNER_PASSWORD: ${NEXUS_DB_OWNER_PASSWORD:?}
       NEXUS_DB_APP_PASSWORD: ${NEXUS_DB_APP_PASSWORD:?}
+      # Milestone 4.1: the retention worker's role (nexus_purge). Optional for initdb; without it
+      # the role exists but cannot sign in, and the retention-worker refuses to start.
+      NEXUS_DB_PURGE_PASSWORD: ${NEXUS_DB_PURGE_PASSWORD:-}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ../postgres/initdb:/docker-entrypoint-initdb.d:ro
@@ -110,6 +150,10 @@ services:
       S3_ADMIN_SECRET_KEY: ${S3_ADMIN_SECRET_KEY:?}
       S3_APP_ACCESS_KEY: ${S3_APP_ACCESS_KEY:?}
       S3_APP_SECRET_KEY: ${S3_APP_SECRET_KEY:?}
+      # Milestone 4.1: the deletion ledger's own identity, scoped to its own bucket.
+      S3_LEDGER_ACCESS_KEY: ${S3_LEDGER_ACCESS_KEY:?set S3_LEDGER_ACCESS_KEY (retention ledger)}
+      S3_LEDGER_SECRET_KEY: ${S3_LEDGER_SECRET_KEY:?set S3_LEDGER_SECRET_KEY (retention ledger)}
+      NEXUS_RETENTION_LEDGER_BUCKET: ${NEXUS_RETENTION_LEDGER_BUCKET:-nexus-retention-ledger}
       NEXUS_S3_BUCKET: ${NEXUS_S3_BUCKET:-nexus-local}
     volumes:
       - seaweedfs:/data
@@ -129,11 +173,42 @@ services:
     entrypoint: ["/bin/sh", "/nexus/init-bucket.sh"]
     environment:
       NEXUS_S3_BUCKET: ${NEXUS_S3_BUCKET:-nexus-local}
+      NEXUS_RETENTION_LEDGER_BUCKET: ${NEXUS_RETENTION_LEDGER_BUCKET:-nexus-retention-ledger}
     volumes:
       - ./seaweedfs/init-bucket.sh:/nexus/init-bucket.sh:ro
     depends_on:
       seaweedfs: { condition: service_healthy }
     restart: "no"
+
+  qdrant:
+    # Docker Hub multi-arch index (amd64 + arm64), pinned by digest; runs as 1000:1000.
+    # CI pre-pulls the identical reference (tests/integration/test_compose_qdrant.py, C5).
+    image: qdrant/qdrant:v1.20.2-unprivileged@sha256:f60765106f26981dabc593d88fe4d0c8138893442c7c59d62257390891b65277
+    profiles: [infra, app]
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?}
+      QDRANT__SERVICE__READ_ONLY_API_KEY: ${QDRANT_READ_ONLY_API_KEY:?}
+      QDRANT__TELEMETRY_DISABLED: "true"
+      # Recovery-mode marker; written to tmpfs because the root filesystem is read-only.
+      QDRANT_INIT_FILE_PATH: /tmp/.qdrant-initialized
+    volumes:
+      - qdrant_storage:/qdrant/storage
+      - qdrant_snapshots:/qdrant/snapshots
+    # No `ports:` — never reachable from the host. Internal network only — no egress (blocks the
+    # snapshot-recovery SSRF path, https://qdrant.tech/documentation/security/).
+    networks: [qdrant_net]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Proves only that the port is listening (the image has bash, no curl/wget). Real readiness
+    # is the authenticated QdrantCheck in the api's /readyz and the worker's dependency_check.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
 
   # ------------------------------------------------------------------ app
   migrate:
@@ -151,15 +226,22 @@ services:
     <<: *backend
     command: ["api"]
     environment:
-      <<: *app-env
+      <<: [*app-env, *qdrant-url, *embedding-env]
       NEXUS_API_HOST: 0.0.0.0
       NEXUS_API_PORT: "8000"
+      # Read-only key ONLY: request handling never holds the admin key (ADR-0022).
+      NEXUS_QDRANT_API_KEY: ${QDRANT_READ_ONLY_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: read_only
+    volumes:
+      - embedding_models:/models:ro
     ports: ["127.0.0.1:${NEXUS_HOST_API_PORT:-8080}:8000"]
+    networks: [default, qdrant_net]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       seaweedfs-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
       interval: 10s
@@ -167,18 +249,27 @@ services:
       retries: 6
       start_period: 10s
     stop_grace_period: 30s
+    # Measured in this container (G2.4, Docker Desktop/WSL2, x86-64): 172 MiB idle, 349 MiB with the
+    # embedding model loaded, 373 MiB peak under 8 concurrent queries (docker stats, ~1 s samples).
     mem_limit: 512m
 
   worker:
     <<: *backend
-    command: ["worker", "--concurrency=${NEXUS_WORKER_CONCURRENCY:-4}", "--queues=default,ingest,agents,evals"]
+    # Every queue except ingest (ingest-worker's) and agents (agent-worker's, Phase 5). No
+    # embedding settings: never loads a model.
+    command: ["worker", "--concurrency=${NEXUS_WORKER_CONCURRENCY:-4}", "--queues=default,evals"]
     environment:
-      <<: *app-env
+      <<: [*app-env, *qdrant-url]
+      # Admin key: the worker owns every Qdrant mutation (ADR-0022).
+      NEXUS_QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: admin
+    networks: [default, qdrant_net]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       seaweedfs-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
       interval: 30s
@@ -188,6 +279,133 @@ services:
     # Warm shutdown: finish (or re-queue, via acks_late) in-flight tasks.
     stop_grace_period: 60s
     mem_limit: 1g
+
+  ingest-worker:
+    <<: *backend
+    # The only consumer of the ingest queues and the only worker that embeds: one process (threads
+    # pool, one thread), one task at a time, so one model instance. ingest (new documents) and
+    # ingest_bulk (the range chain of large documents, G3.5 C) alternate between tasks.
+    # `nexus worker` refuses embedding settings with any other arguments, and refuses to start
+    # when the model cache is missing or does not match the pinned digests (queued ingestions then
+    # wait in RabbitMQ).
+    command: ["worker", "--queues=ingest,ingest_bulk", "--pool=threads", "--concurrency=1"]
+    environment:
+      <<: [*app-env, *qdrant-url, *embedding-env]
+      # Admin key: ingestion writes vectors (ADR-0022).
+      NEXUS_QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: admin
+    volumes:
+      - embedding_models:/models:ro
+    networks: [default, qdrant_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
+    healthcheck:
+      # The threads pool still answers control commands while a task runs.
+      test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 60s
+    # Measured in this container (G2.4, Docker Desktop/WSL2, x86-64): 143 MiB idle, 337 MiB after
+    # the first ingestion, 448 MiB peak ingesting a 184-chunk document (docker stats, ~1 s samples;
+    # memory is not returned after a batch). The healthcheck's `celery inspect` adds a short-lived
+    # process. Not measured on the laptop.
+    mem_limit: 768m
+
+  agent-worker: &agent-worker
+    <<: *backend
+    # Phase 5 (ADR-0044): the only consumer of the agents queue (new runs, evaluations). Agent
+    # runs search documents, so this worker may embed: one process, one run at a time, one model
+    # instance (scale with replicas). Model calls go through the gateway's system path; without a
+    # models file (rag.override.example.yml) and a model server (ollama.override.yml), a run fails
+    # with agent_model_unavailable and nothing is sent anywhere.
+    command: ["worker", "--queues=agents", "--pool=threads", "--concurrency=1"]
+    environment:
+      <<: [*app-env, *qdrant-url, *embedding-env]
+      # Every worker holds the admin key (ADR-0022); agent runs only read vectors.
+      NEXUS_QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: admin
+    volumes:
+      - embedding_models:/models:ro
+    networks: [default, qdrant_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      qdrant: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+    # A run checkpoints after every step; a stopped worker's run resumes on redelivery.
+    stop_grace_period: 60s
+    # Not measured: sized like the ingest-worker (model + one run's passages).
+    mem_limit: 768m
+
+  agent-resume-worker:
+    <<: *agent-worker
+    # Milestone 2.1: the same runtime, reserved for approval resumes (agents_priority, nothing
+    # else), so a resume never waits behind new runs or evaluations. Needs the same models file,
+    # model server and MCP servers file as the agent-worker (add it to the same overrides).
+    command: ["worker", "--queues=agents_priority", "--pool=threads", "--concurrency=1"]
+
+  embedding-model-pull:
+    <<: *backend
+    # One-off job (profile `models`; `up --profile app` never starts it): downloads the pinned
+    # revision of the approved model into the cache volume on Linux, verifies every file's size
+    # and SHA-256, runs one embedding, and exits non-zero on any mismatch. Needs no secrets.
+    profiles: [models]
+    command: ["embedding-model", "pull", "--cache-dir", "/models/fastembed"]
+    environment:
+      HOME: /tmp
+      HF_HOME: /tmp/huggingface
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      # Plain HTTPS downloads (the xet transfer backend failed on Windows in the G2.3 benchmark).
+      HF_HUB_DISABLE_XET: "1"
+    volumes:
+      - embedding_models:/models
+    networks: [default]
+    restart: "no"
+    mem_limit: 1g
+
+  retention-worker:
+    <<: *backend
+    # Milestone 4.1: the only consumer of the retention queue (sweeps published by beat, one
+    # purge per due document) and the only process with the purge role's credentials
+    # (nexus_purge: EXECUTE on the purge functions of migration 0028, no table privileges).
+    # Needs the admin Qdrant key (it deletes a purged document's points) and object storage.
+    command: ["worker", "--queues=retention", "--pool=solo", "--concurrency=1"]
+    environment:
+      <<: [*app-env, *qdrant-url]
+      NEXUS_QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: admin
+      NEXUS_PURGE_DATABASE_URL: postgresql+asyncpg://nexus_purge:${NEXUS_DB_PURGE_PASSWORD:?set NEXUS_DB_PURGE_PASSWORD (retention, Milestone 4.1)}@postgres:5432/nexus
+      # The deletion ledger: its own bucket and identity (never the document bucket's).
+      NEXUS_RETENTION_LEDGER_BUCKET: ${NEXUS_RETENTION_LEDGER_BUCKET:-nexus-retention-ledger}
+      NEXUS_RETENTION_LEDGER_ACCESS_KEY_ID: ${S3_LEDGER_ACCESS_KEY:?}
+      NEXUS_RETENTION_LEDGER_SECRET_ACCESS_KEY: ${S3_LEDGER_SECRET_KEY:?}
+    networks: [default, qdrant_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    # A purge holds one short transaction; warm shutdown lets it finish (or roll back).
+    stop_grace_period: 60s
+    mem_limit: 512m
 
   beat:
     <<: *backend
@@ -199,7 +417,20 @@ services:
       rabbitmq: { condition: service_healthy }
     mem_limit: 256m
 
+networks:
+  # Implicit project network, declared so api/worker can list it next to qdrant_net.
+  default:
+  # internal: no route out of the network and no host port publishing (ADR-0022).
+  qdrant_net:
+    internal: true
+
 volumes:
   pgdata:
   rabbitmq:
   seaweedfs:
+  # Fresh named volumes: Docker seeds them from the image, so they are owned by 1000:1000.
+  qdrant_storage:
+  qdrant_snapshots:
+  # Embedding model cache (G2.3), written only by embedding-model-pull, read-only elsewhere.
+  # Seeded from the image's /models, so it is owned by the runtime user 10001.
+  embedding_models:

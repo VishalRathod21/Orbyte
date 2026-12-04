@@ -1,36 +1,15 @@
-"""Database engine and session factory.
+"""Runtime database engine (infrastructure only).
 
-M0 provides only the engine/session plumbing. Per-transaction tenant context
-(``SET LOCAL app.tenant_id``) for Row-Level Security is added in M1.
+Only core infrastructure (the container, ``nexus.core.tenancy``) may import this module.
+Application code obtains sessions exclusively through ``TenantDatabase.scoped()`` /
+``preauth()`` (ADR-0011); import-linter forbids modules, API and tasks from importing it.
 """
 
 from __future__ import annotations
 
-from sqlalchemy import MetaData
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from nexus.core.config import Settings
-
-# Deterministic constraint names so Alembic autogenerate produces stable, reviewable migrations.
-NAMING_CONVENTION = {
-    "ix": "ix_%(column_0_label)s",
-    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
-    "ck": "ck_%(table_name)s_%(constraint_name)s",
-    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
-    "pk": "pk_%(table_name)s",
-}
-
-
-class Base(DeclarativeBase):
-    """Declarative base for all ORM models. Each module defines its models on this base (M1+)."""
-
-    metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
 def create_engine(settings: Settings) -> AsyncEngine:
@@ -47,7 +26,3 @@ def create_engine(settings: Settings) -> AsyncEngine:
             },
         },
     )
-
-
-def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(engine, expire_on_commit=False, autoflush=False)

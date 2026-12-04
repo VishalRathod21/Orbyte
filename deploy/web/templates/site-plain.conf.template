@@ -1,0 +1,29 @@
+# NEXUS_WEB_TLS_MODE=proxy (TLS ends at a trusted proxy in front) or off (plain HTTP, local
+# evaluation). Rendered by entrypoint.sh.
+
+# Requests for any other host name are refused. The container's own health check lands here.
+server {
+    listen 8080 default_server;
+    server_name _;
+
+    location = /_web/healthz {
+        access_log off;
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        return 200 '{"status":"ok","service":"web"}';
+    }
+    location / {
+        return 421;
+    }
+}
+
+server {
+    listen 8080;
+    server_name ${NEXUS_WEB_SERVER_NAME};
+
+    # Empty unless NEXUS_WEB_TLS_MODE=proxy: whose X-Forwarded-For names the real client.
+    include /tmp/nexus-web/inc/realip.inc;
+
+    root /usr/share/nginx/html;
+    include /tmp/nexus-web/inc/locations.inc;
+}

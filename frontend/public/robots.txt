@@ -1,0 +1,7 @@
+# The public page is indexable; the application and the API are not.
+User-agent: *
+Allow: /
+Disallow: /w/
+Disallow: /v1/
+Disallow: /invite
+Disallow: /session-expired

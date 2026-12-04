@@ -4,6 +4,11 @@
 # committed. Two identities:
 #   admin      full access (used only by the bucket-init job)
 #   nexus-app  Read/Write/List/Tagging scoped to the application bucket only
+#   nexus-ledger (Milestone 4.1; LOCAL DEVELOPMENT ONLY, optional) Read/Write/List scoped to the
+#              deletion-ledger bucket only; the app identity can't reach the ledger, and the
+#              ledger identity can't reach documents. Created only when S3_LEDGER_ACCESS_KEY is
+#              set. Production keeps the ledger on a separate storage service (an independent
+#              failure domain): a second bucket on this server is not one.
 # Keys must be JSON-safe (letters, digits, '-', '_').
 set -eu
 
@@ -12,6 +17,23 @@ set -eu
 : "${S3_APP_ACCESS_KEY:?S3_APP_ACCESS_KEY must be set}"
 : "${S3_APP_SECRET_KEY:?S3_APP_SECRET_KEY must be set}"
 : "${NEXUS_S3_BUCKET:?NEXUS_S3_BUCKET must be set}"
+LEDGER_IDENTITY=""
+if [ -n "${S3_LEDGER_ACCESS_KEY:-}" ]; then
+    : "${S3_LEDGER_SECRET_KEY:?S3_LEDGER_SECRET_KEY must be set with S3_LEDGER_ACCESS_KEY}"
+    : "${NEXUS_RETENTION_LEDGER_BUCKET:?NEXUS_RETENTION_LEDGER_BUCKET must be set}"
+    LEDGER_IDENTITY=$(cat <<EOF
+,
+    {
+      "name": "nexus-ledger",
+      "credentials": [{"accessKey": "${S3_LEDGER_ACCESS_KEY}", "secretKey": "${S3_LEDGER_SECRET_KEY}"}],
+      "actions": [
+        "Read:${NEXUS_RETENTION_LEDGER_BUCKET}", "Write:${NEXUS_RETENTION_LEDGER_BUCKET}",
+        "List:${NEXUS_RETENTION_LEDGER_BUCKET}"
+      ]
+    }
+EOF
+)
+fi
 
 umask 077
 cat > /tmp/s3.json <<EOF
@@ -29,7 +51,7 @@ cat > /tmp/s3.json <<EOF
         "Read:${NEXUS_S3_BUCKET}", "Write:${NEXUS_S3_BUCKET}",
         "List:${NEXUS_S3_BUCKET}", "Tagging:${NEXUS_S3_BUCKET}"
       ]
-    }
+    }${LEDGER_IDENTITY}
   ]
 }
 EOF

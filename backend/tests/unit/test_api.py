@@ -116,6 +116,170 @@ def test_unhandled_exception_returns_generic_500() -> None:
     assert "secret internal detail" not in resp.text
 
 
+def test_a_client_that_disconnects_mid_request_is_not_a_server_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Milestone 6 regression: a cancelled upload raised starlette's ClientDisconnect from the
+    body reader. It was logged as ``unhandled_exception`` and counted as a 500, which the 5xx
+    alert watches. It is now a quiet 499."""
+    from starlette.requests import ClientDisconnect
+
+    client, _ = make_client([])
+    app = cast(FastAPI, client.app)
+
+    @app.post("/upload-cancelled")
+    async def cancelled() -> None:
+        raise ClientDisconnect()
+
+    with client:
+        resp = client.post("/upload-cancelled", content=b"partial")
+        metrics = client.get("/metrics").text if any(
+            getattr(r, "path", "") == "/metrics" for r in app.routes) else ""  # fmt: skip
+    assert resp.status_code == 499
+    assert resp.content == b""
+    logged = capsys.readouterr().out
+    assert "unhandled_exception" not in logged
+    assert "client_disconnected" in logged
+    # Counted with the client errors, never with the server errors the alert watches.
+    for line in metrics.splitlines():
+        if line.startswith("nexus_http_requests_total") and "upload-cancelled" in line:
+            assert 'status="4xx"' in line, line
+
+
+def _wrapped(driver_error: Exception, *, invalidated: bool = False) -> Exception:
+    """The error as SQLAlchemy raises it for a connection in use: the asyncpg error translated
+    by the dialect (``raise translated from driver_error``), then wrapped by class name."""
+    import asyncpg
+    from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
+    from sqlalchemy.exc import DBAPIError
+
+    dbapi = AsyncAdapt_asyncpg_dbapi(asyncpg)  # type: ignore[no-untyped-call]
+    translate = dbapi._asyncpg_error_translate
+    kind = next(translate[c] for c in type(driver_error).__mro__ if c in translate)
+    translated = kind(f"{type(driver_error)}: {driver_error}")
+    translated.__cause__ = driver_error
+    wrapped = DBAPIError.instance(
+        "SELECT 1", {}, translated, dbapi.Error, connection_invalidated=invalidated
+    )
+    assert isinstance(wrapped, Exception)
+    return wrapped
+
+
+def _raises(kind: str) -> Exception:
+    import socket
+
+    import asyncpg
+
+    errors: dict[str, Exception] = {
+        # Raised unwrapped: a connection could not be opened.
+        "shutting-down": asyncpg.CannotConnectNowError("the database system is shutting down"),
+        "admin-shutdown": asyncpg.AdminShutdownError("terminating connection"),
+        "refused": ConnectionRefusedError("refused"),
+        "reset": ConnectionResetError("reset"),
+        "no-such-host": socket.gaierror(-3, "Temporary failure in name resolution"),
+        # Raised wrapped by SQLAlchemy: a connection in use was lost.
+        "sa-killed-mid-query": _wrapped(
+            asyncpg.AdminShutdownError("terminating connection due to administrator command")
+        ),
+        "sa-connection-gone": _wrapped(
+            asyncpg.ConnectionDoesNotExistError("connection was closed in the middle of operation")
+        ),
+        "sa-connection-closed": _wrapped(
+            asyncpg.InterfaceError("connection is closed"), invalidated=True
+        ),
+        # Faults, whatever their class: these must stay a 500.
+        "sa-denied": _wrapped(asyncpg.InsufficientPrivilegeError("permission denied")),
+        "sa-driver-misuse": _wrapped(
+            asyncpg.InterfaceError("cannot perform operation: another operation is in progress")
+        ),
+        "sa-deadlock": _wrapped(asyncpg.DeadlockDetectedError("deadlock detected")),
+        "sa-statement-timeout": _wrapped(asyncpg.QueryCanceledError("statement timeout")),
+        "sa-bad-argument": _wrapped(asyncpg.DataError("invalid input for query argument $1")),
+        "value": ValueError("a bug"),
+    }
+    return errors[kind]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "shutting-down",
+        "admin-shutdown",
+        "refused",
+        "reset",
+        "no-such-host",
+        "sa-killed-mid-query",
+        "sa-connection-gone",
+        "sa-connection-closed",
+    ],
+)
+def test_an_unreachable_database_is_a_503_with_retry_after(
+    kind: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Milestone 6 regression: a request made while PostgreSQL restarted raised asyncpg's
+    CannotConnectNowError (and, with the database stopped, socket.gaierror), answered 500 and
+    was logged as ``unhandled_exception``."""
+    client, _ = make_client([])
+    app = cast(FastAPI, client.app)
+
+    @app.get("/db")
+    async def db() -> None:
+        raise _raises(kind)
+
+    with client:
+        resp = client.get("/db")
+    assert resp.status_code == 503
+    assert resp.headers["retry-after"] == "5"
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    assert resp.json()["code"] == "service_unavailable"
+    assert "shutting down" not in resp.text  # no internals
+    assert "SELECT" not in resp.text
+    assert "connection" not in resp.text
+    assert set(resp.json()) == {"type", "title", "status", "detail", "code"}
+    logged = capsys.readouterr().out
+    assert "dependency_unavailable" in logged
+    assert "unhandled_exception" not in logged
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "sa-denied",
+        "sa-driver-misuse",
+        "sa-deadlock",
+        "sa-statement-timeout",
+        "sa-bad-argument",
+        "value",
+    ],
+)
+def test_other_failures_are_still_a_logged_500(
+    kind: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A denied statement, a deadlock, a timeout or a bug is not "temporarily unavailable": it
+    stays a 500. Milestone 6 closure: SQLAlchemy's InterfaceError was answered 503 by class,
+    which also covers the driver being used wrongly."""
+    client, _ = make_client([])
+    app = cast(FastAPI, client.app)
+
+    @app.get("/broken")
+    async def broken() -> None:
+        raise _raises(kind)
+
+    with client:
+        resp = client.get("/broken")
+    assert resp.status_code == 500
+    assert "retry-after" not in resp.headers
+    assert resp.json() == {
+        "type": "about:blank",
+        "title": "Internal Server Error",
+        "status": 500,
+        "detail": "An unexpected error occurred",
+    }
+    logged = capsys.readouterr().out
+    assert "unhandled_exception" in logged
+    assert "dependency_unavailable" not in logged
+
+
 def test_docs_disabled_in_production() -> None:
     client, _ = make_client([], env="production", log_format="json")
     with client:

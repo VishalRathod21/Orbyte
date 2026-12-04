@@ -1,0 +1,32 @@
+# Large-memory WORKSTATION profile routes (Milestone 7.2, owner decision A10, README 15.11 of
+# docs/reports/milestone-7). Not the public demo. Used only by
+# deploy/compose/workstation-qwen.override.yml, layered on top of public-demo.override.yml.
+#
+# Memory: with qwen3:14b loaded the measured stack peaked at 13,027 MiB (README 15.10; 12,911 MiB
+# in 15.9), the model server alone at about 10.7 GiB of its 16 GiB limit. Plan for about 13 GiB or
+# more for the stack, plus the host's own needs. It does NOT meet acceptance criterion A10
+# (10 GiB) and is NOT suitable for the 12 GB target host. Local models only: no external
+# provider, no key; nothing here downloads a model.
+
+# Answers (Ask) and rag_qa agents: NEXUS_RAG_MODEL_ALIAS=local, as in the public demo.
+[[models]]
+alias = "local"
+provider = "ollama"
+model = "llama3.2:3b"
+max_output_tokens = 512
+temperature = true
+timeout_seconds = 180
+
+# Tool-using agents (approval and resume). Standard tier on purpose: agents refuse quality-tier
+# routes. think = false: the agent protocol needs a bare JSON reply. 24 of 24 correct tool calls,
+# twice, in Milestone 6; every approval and agent-recovery check passed in README 15.10.
+# The longest allowed deadline, because one 14B call on 2 cores can take minutes (10-50 s
+# measured with num_thread 2 in 15.10).
+[[models]]
+alias = "qwen"
+provider = "ollama"
+model = "qwen3:14b"
+max_output_tokens = 512
+temperature = true
+think = false
+timeout_seconds = 600

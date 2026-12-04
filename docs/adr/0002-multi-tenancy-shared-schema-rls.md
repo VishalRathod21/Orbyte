@@ -1,6 +1,6 @@
 # ADR-0002: Multi-tenancy — shared schema + PostgreSQL Row-Level Security
 
-- **Status:** Accepted (implementation in M1; M0 prepares the database roles)
+- **Status:** Accepted; refined by ADR-0011 (context enforcement, NULL-returning helpers, pre-auth lookups). Implemented in M1.
 - **Date:** 2026-11-21
 
 ## Context

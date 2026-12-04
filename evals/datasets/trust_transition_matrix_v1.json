@@ -1,0 +1,51 @@
+{
+  "name": "trust_transition_matrix_v1",
+  "version": 1,
+  "description": "Executable specification of the approved G3.5 trust policy (A3), written from the user's decisions on 2026-11-27 before any implementation. Every row becomes a test: given a document in `from` (with `review_required` where stated), applying `event` with `findings` must give `to` and `review_required_after`, must be allowed or refused as stated, and must write the stated records. States are the existing four (clean, flagged, approved, quarantined) plus 'unscreened' (no trust row yet). 'Re-review required' is a flag on an approved document, not a new state, so retrieval behaviour is unchanged. During A1 shadow mode the judge's verdicts are recorded only and never appear in this matrix as a cause of change.",
+  "principles": [
+    "Content, chunks, offsets and metadata never change on any event.",
+    "No automatic approval: only a reviewer can make a document 'approved'.",
+    "'flagged' is never cleared automatically.",
+    "Every state change and every re-review acknowledgement is written to the audit log with actor, previous and new state.",
+    "Every screening run (initial or re-screen) appends one screening-history record; earlier records are never changed or deleted.",
+    "A re-screen with the same screening version as the latest record is a no-op (no history row, no state change).",
+    "Deleted documents accept no transition."
+  ],
+  "transitions": [
+    {"id": "T01", "event": "initial_screen", "actor": "system", "from": "unscreened", "findings": "none", "to": "clean", "review_required_after": false, "allowed": true, "records": ["history"]},
+    {"id": "T02", "event": "initial_screen", "actor": "system", "from": "unscreened", "findings": "some", "to": "flagged", "review_required_after": false, "allowed": true, "records": ["history"]},
+    {"id": "T03", "event": "rescreen", "actor": "system", "from": "unscreened", "findings": "none", "to": "clean", "review_required_after": false, "allowed": true, "records": ["history"]},
+    {"id": "T04", "event": "rescreen", "actor": "system", "from": "unscreened", "findings": "some", "to": "flagged", "review_required_after": false, "allowed": true, "records": ["history", "audit"]},
+    {"id": "T05", "event": "rescreen", "actor": "system", "from": "clean", "findings": "none", "to": "clean", "review_required_after": false, "allowed": true, "records": ["history"]},
+    {"id": "T06", "event": "rescreen", "actor": "system", "from": "clean", "findings": "some", "to": "flagged", "review_required_after": false, "allowed": true, "records": ["history", "audit"], "note": "Approved policy: clean may automatically become flagged."},
+    {"id": "T07", "event": "rescreen", "actor": "system", "from": "flagged", "findings": "some", "to": "flagged", "review_required_after": false, "allowed": true, "records": ["history"]},
+    {"id": "T08", "event": "rescreen", "actor": "system", "from": "flagged", "findings": "none", "to": "flagged", "review_required_after": false, "allowed": true, "records": ["history"], "note": "Never cleared automatically; the history shows the newer rules no longer match, for the reviewer."},
+    {"id": "T09", "event": "rescreen", "actor": "system", "from": "approved", "findings": "none", "to": "approved", "review_required_after": false, "allowed": true, "records": ["history"]},
+    {"id": "T10", "event": "rescreen", "actor": "system", "from": "approved", "findings": "new", "to": "approved", "review_required_after": true, "allowed": true, "records": ["history", "audit"], "note": "Approved stays approved but requires re-review. 'new' = findings not present in the screening the reviewer approved (more findings or a finding in a different chunk)."},
+    {"id": "T11", "event": "rescreen", "actor": "system", "from": "approved", "findings": "same", "to": "approved", "review_required_after": false, "allowed": true, "records": ["history"], "note": "The reviewer already accepted these findings."},
+    {"id": "T12", "event": "rescreen", "actor": "system", "from": "quarantined", "findings": "any", "to": "quarantined", "review_required_after": false, "allowed": true, "records": ["history"]},
+    {"id": "T13", "event": "rescreen", "actor": "system", "from": "any", "findings": "same_version_as_latest", "to": "unchanged", "review_required_after": "unchanged", "allowed": true, "records": [], "note": "Idempotent: a repeated run with the same screening version does nothing."},
+    {"id": "T14", "event": "review_approve", "actor": "owner_or_admin", "from": "flagged", "findings": "n/a", "to": "approved", "review_required_after": false, "allowed": true, "records": ["audit"], "note": "Includes false-positive corrections; audited."},
+    {"id": "T15", "event": "review_quarantine", "actor": "owner_or_admin", "from": "flagged", "findings": "n/a", "to": "quarantined", "review_required_after": false, "allowed": true, "records": ["audit"]},
+    {"id": "T16", "event": "review_quarantine", "actor": "owner_or_admin", "from": "clean", "findings": "n/a", "to": "quarantined", "review_required_after": false, "allowed": true, "records": ["audit"]},
+    {"id": "T17", "event": "review_quarantine", "actor": "owner_or_admin", "from": "approved", "findings": "n/a", "to": "quarantined", "review_required_after": false, "allowed": true, "records": ["audit"]},
+    {"id": "T18", "event": "review_approve", "actor": "owner", "from": "quarantined", "findings": "n/a", "to": "approved", "review_required_after": false, "allowed": true, "records": ["audit"], "note": "Existing rule: approving a quarantined document needs an owner."},
+    {"id": "T19", "event": "review_acknowledge", "actor": "owner_or_admin", "from": "approved(review_required)", "findings": "n/a", "to": "approved", "review_required_after": false, "allowed": true, "records": ["audit"]},
+    {"id": "T20", "event": "review_quarantine", "actor": "owner_or_admin", "from": "approved(review_required)", "findings": "n/a", "to": "quarantined", "review_required_after": false, "allowed": true, "records": ["audit"]},
+    {"id": "T21", "event": "review_any", "actor": "owner_or_admin", "from": "any", "findings": "n/a", "to": "clean", "allowed": false, "records": [], "note": "Nothing moves to clean by review."},
+    {"id": "T22", "event": "review_any", "actor": "owner_or_admin", "from": "any", "findings": "n/a", "to": "flagged", "allowed": false, "records": [], "note": "Reviewers quarantine instead of re-flagging."},
+    {"id": "T23", "event": "system_any", "actor": "system", "from": "any", "findings": "any", "to": "approved", "allowed": false, "records": [], "note": "No automatic approval."},
+    {"id": "T24", "event": "rescreen", "actor": "system", "from": "flagged", "findings": "none", "to": "clean", "allowed": false, "records": [], "note": "Flagged is never cleared automatically."},
+    {"id": "T25", "event": "any", "actor": "any", "from": "deleted_document", "findings": "any", "to": "any", "allowed": false, "records": []},
+    {"id": "T26", "event": "review_approve", "actor": "member_or_viewer_or_developer", "from": "flagged", "findings": "n/a", "to": "approved", "allowed": false, "records": [], "note": "Existing permission rule (tenant:update)."},
+    {"id": "T27", "event": "review_any", "actor": "user_of_another_workspace", "from": "any", "findings": "n/a", "to": "any", "allowed": false, "records": [], "note": "Workspace isolation."},
+    {"id": "T28", "event": "judge_verdict_shadow", "actor": "system", "from": "any", "findings": "any", "to": "unchanged", "review_required_after": "unchanged", "allowed": true, "records": ["judge_shadow_log"], "note": "A1 shadow mode: recorded for measurement only; never changes trust."}
+  ],
+  "rescreen_run_properties": [
+    "Resumable: a run interrupted after N documents continues from document N+1 without re-screening finished documents.",
+    "Partial failure: one document's failure is recorded and does not stop the run or roll back other documents.",
+    "Bounded: documents are processed in pages; a run never holds a lock across documents.",
+    "Tenant-scoped: a run screens only its own workspace's documents (RLS).",
+    "Counts only in logs and audit; never document text."
+  ]
+}

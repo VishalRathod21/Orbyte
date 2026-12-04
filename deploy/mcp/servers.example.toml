@@ -1,0 +1,22 @@
+# Operator-declared MCP tool servers (Phase 6, ADR-0045). Example only: copy, adapt, and point
+# NEXUS_MCP_SERVERS_FILE at your copy on the api, the agent-worker and the agent-resume-worker.
+#
+# A workspace can register tools only from servers listed here, and only tools named in
+# read_only_tools (tools with side effects need the approval step of Phase 7). The api and both
+# agent workers must be able to reach the URL: put the server on a network they join.
+# An `external = true` server is operated outside this deployment: workspaces must opt in to
+# external processing to use it, and in staging/production its URL must be https.
+
+[[servers]]
+alias = "wiki"
+url = "http://mcp-wiki:8080/mcp"
+external = false
+# token_env = "NEXUS_MCP_WIKI_TOKEN"   # bearer token, read from this environment variable
+timeout_seconds = 20
+read_only_tools = ["search", "get_page"]
+allowed_tools = ["search", "get_page"]
+# Milestone 2.2, optional: tools whose server deduplicates calls by the idempotency key Nexus
+# sends in params._meta["io.nexus/idempotency-key"]. After a worker crash, an approved call of
+# such a tool is sent again with the same key; every other approved call is never repeated and
+# its outcome is recorded as unknown. List a tool only if its server really does this.
+# idempotent_tools = ["delete_page"]

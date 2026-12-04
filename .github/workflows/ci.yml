@@ -83,8 +83,10 @@ jobs:
         run: uv sync --frozen
       - name: Pre-pull service images
         run: |
+          # The Qdrant reference must match deploy/compose/docker-compose.yml exactly (test C5).
           for img in pgvector/pgvector:0.8.0-pg16 redis:7.4-alpine \
-                     rabbitmq:4.0-management-alpine chrislusf/seaweedfs:4.50; do
+                     rabbitmq:4.0-management-alpine chrislusf/seaweedfs:4.50 \
+                     qdrant/qdrant:v1.20.2-unprivileged@sha256:f60765106f26981dabc593d88fe4d0c8138893442c7c59d62257390891b65277; do
             docker pull -q "$img" &
           done
           wait
@@ -99,8 +101,19 @@ jobs:
     needs: [lint]
     steps:
       - uses: actions/checkout@v4
-      - name: Generate throwaway .env (random secrets)
-        run: python3 scripts/generate_env.py
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Generate throwaway .env (random secrets + Ed25519 JWT key)
+        run: uv run --project backend python scripts/generate_env.py
+      - name: Check both Qdrant keys exist and differ (values never printed)
+        run: |
+          admin="$(grep -E '^QDRANT_API_KEY=' .env | cut -d= -f2-)"
+          ro="$(grep -E '^QDRANT_READ_ONLY_API_KEY=' .env | cut -d= -f2-)"
+          test -n "$admin" && test -n "$ro" && test "$admin" != "$ro"
       - name: Validate compose file
         run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app config --quiet
       - name: Build backend image
@@ -112,6 +125,11 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+      # G2.3 (ADR-0026): the ingest-worker refuses to start without the verified embedding model,
+      # so fill the cache volume first. The one-off job downloads the pinned files (about 64 MB,
+      # public Hugging Face repository, no account) and verifies every size and SHA-256.
+      - name: Pull embedding model (one-off job)
+        run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile models run --rm embedding-model-pull
       - name: Start stack (app profile)
         run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app up -d --wait --wait-timeout 240
       - name: Smoke test
@@ -120,9 +138,104 @@ jobs:
           curl -fsS http://127.0.0.1:8080/readyz
           docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app exec -T worker \
             python -c "from nexus.worker import get_celery_app as g; a=g(); a.loader.import_default_modules(); print(a.tasks['nexus.system.ping'].delay(echo='ci').get(timeout=30))"
+      - name: Qdrant deployment verification (readiness, real key permissions, isolation, hardening)
+        # `up --wait` only proves Qdrant's port is listening; this proves authenticated readiness.
+        run: bash scripts/verify_qdrant_deployment.sh
       - name: Logs on failure
         if: failure()
         run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app logs --no-color
       - name: Tear down
         if: always()
         run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app down -v
+
+  frontend:
+    name: Frontend lint, tests, build, bundle budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies (locked)
+        run: npm ci --no-audit
+      - name: ESLint
+        run: npm run lint
+      - name: Prettier
+        run: npm run format:check
+      - name: API types match openapi.json
+        run: npm run openapi:check
+      - name: Unit and integration tests (Vitest)
+        run: npm test
+      - name: Typecheck and production build
+        run: npm run build
+      # Fails on: initial JS over budget, an oversized chunk, a cycle between chunks, a data: URI
+      # in CSS, a source map, a local host name, or test hooks in the output (G2.19).
+      - name: Bundle report and budget
+        run: npm run size
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
+  web-image:
+    name: Build web image, scan, production compose checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Development and production compose files have not drifted
+        run: uv run --project backend python scripts/check_compose_parity.py
+      - name: Generate throwaway .env and test certificates
+        run: |
+          uv run --project backend python scripts/generate_env.py
+          uv run --project backend python scripts/generate_local_tls.py --out "$RUNNER_TEMP/tls"
+      - name: Validate production compose file
+        env:
+          NEXUS_IMAGE_TAG: ci
+          NEXUS_PUBLIC_HOST: localhost
+          NEXUS_PUBLIC_ORIGIN: https://localhost:8443
+          NEXUS_WEB_TLS_MODE: terminate
+          NEXUS_WEB_BIND_ADDRESS: 127.0.0.1
+          NEXUS_WEB_HTTPS_PORT: "8443"
+          NEXUS_WEB_HTTP_PORT: "8088"
+        run: |
+          NEXUS_TLS_DIR="$RUNNER_TEMP/tls" docker compose -f deploy/compose/docker-compose.prod.yml \
+            --env-file .env config --quiet
+      - name: Build web image
+        run: docker build -f deploy/docker/web.Dockerfile --build-context webconf=deploy/web -t nexus-web:ci frontend
+      - name: Vulnerability scan (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: nexus-web:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Refuses to start without configuration
+        run: |
+          if docker run --rm nexus-web:ci; then echo "started without configuration"; exit 1; fi
+      - name: Starts hardened, serves the app with its security headers
+        run: |
+          docker run -d --name web --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -p 127.0.0.1:8088:8080 \
+            -e NEXUS_WEB_TLS_MODE=off -e NEXUS_WEB_SERVER_NAME=localhost nexus-web:ci
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8088/_web/healthz && break; sleep 1; done
+          curl -fsS -D headers.txt -o /dev/null http://localhost:8088/w/acme/ask
+          grep -qi "content-security-policy: default-src 'self'; script-src 'self'" headers.txt
+          grep -qi "x-content-type-options: nosniff" headers.txt
+          ! grep -qi "strict-transport-security" headers.txt
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8088/assets/missing.js)" = "404"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8088/v1/me)" = "502"
+      - name: Logs on failure
+        if: failure()
+        run: docker logs web || true

@@ -1,0 +1,26 @@
+# Public-demo / release-candidate routes (Milestone 7.2). Local models only: no external provider,
+# no key. Used by deploy/compose/public-demo.override.yml. Nothing here downloads a model (pull it
+# with the ollama-model-pull job or copy an existing volume).
+#
+# llama3.2:3b ONLY (owner decision A10, README 15.11 of docs/reports/milestone-7). The public demo
+# must stay under the 10 GiB stack memory limit (acceptance criterion A10) and fit the 12 GB
+# target host; with qwen3:14b loaded the measured stack reached 13,027 MiB (README 15.10). There is
+# deliberately no qwen route here: an agent that names `qwen` is refused (agent model unavailable)
+# and the model server never loads qwen3:14b. qwen3:14b lives only in the large-memory workstation
+# profile: deploy/llm/models.workstation-qwen.toml with
+# deploy/compose/workstation-qwen.override.yml.
+#
+# Timeouts are longer than the 60 s default because the target host has 2 CPU cores: in the
+# Milestone 7.1 rehearsal (section 13.8 of docs/reports/milestone-7/README.md) a cold llama3.2:3b
+# answer timed out at 60 s and warm answers took about 49 s. The web proxy allows 660 s
+# (NEXUS_WEB_API_READ_TIMEOUT_SECONDS), above the maximum of any route.
+
+# Answers (Ask), rag_qa agents and the default for agents that name no model:
+# NEXUS_RAG_MODEL_ALIAS=local.
+[[models]]
+alias = "local"
+provider = "ollama"
+model = "llama3.2:3b"
+max_output_tokens = 512
+temperature = true
+timeout_seconds = 180

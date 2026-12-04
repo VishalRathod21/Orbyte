@@ -40,7 +40,31 @@ success to schema changes.
   - the runtime engine connects as `nexus_app`.
 - Tables needing stricter rules (e.g. append-only `audit_log`) REVOKE privileges in their own
   migration.
+- **Amendment (2026-11-21, M1 step 2):** the bootstrap no longer re-grants privileges on
+  *existing* tables or sequences. A re-run used to execute `GRANT … ON ALL TABLES`, silently
+  replacing migration-defined least-privilege grants with table-wide DML (including DELETE).
+  New objects are still covered by default privileges, and migrations own per-table grants.
+  A regression test re-runs the bootstrap and asserts the grants are unchanged.
+- **Amendment (2026-11-21, migration 0004):** `alembic_version` had inherited table-wide DML for
+  `nexus_app` through default privileges, so the runtime role could rewrite migration state.
+  Migration 0004 revokes all privileges for `nexus_app` and `PUBLIC`; only `nexus_owner` can
+  modify it, and the downgrade deliberately does not re-grant.
 - Migrations must follow expand/contract so rollbacks stay safe.
+- **Amendment (2026-11-22, M2 migration 0011, ADR-0020):** two more roles, created by the
+  bootstrap (re-run it before migrating past 0010; 0011's preflight refuses otherwise):
+  - `nexus_recon`: the budget reconciler's login role, with the same attribute limits as
+    `nexus_app` (NOINHERIT, NOBYPASSRLS, no CREATE or TEMP) and its own timeouts. It is always
+    LOGIN. The bootstrap never assigns a default password: `nexus.recon_password` (at least 16
+    characters) sets it, and without it a new role has no password (password authentication
+    fails) while an existing role keeps its current one. Provisioning that password is an explicit
+    operation before the reconciler service is enabled.
+  - `nexus_ledger`: NOLOGIN. It owns the gateway's SECURITY DEFINER functions and is the only role
+    that can write budget counters. `nexus_owner` is a member `WITH INHERIT FALSE, SET TRUE`: it
+    may `SET ROLE nexus_ledger` to assign and drop those functions in migrations, but never holds
+    its privileges. `nexus_ledger` gets schema CREATE only for the duration of the ownership
+    transfer inside 0011.
+  The catalog test now checks every runtime role (`nexus_app`, `nexus_recon`, `nexus_ledger`) for
+  attributes, memberships, CREATE/TEMP and destructive privileges.
 
 ## Alternatives considered
 - **A single role for everything:** rejected (RLS bypass, blast radius).

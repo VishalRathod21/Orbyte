@@ -1,0 +1,1158 @@
+/*
+ * Marketing page styles and motion (G2.20; art-directed in the G3 landing redesign). Loaded only
+ * with the landing page chunk. Colours come from the design tokens, so both themes follow.
+ *
+ * Motion rules:
+ * - Everything is visible by default. Hidden starting states exist only while a script has
+ *   marked an element (data-reveal="pending") or started a specimen (data-play="true"), so a
+ *   missing script, a missing stylesheet or a browser without IntersectionObserver shows the
+ *   whole page.
+ * - Only opacity, transform, clip-path, stroke-dashoffset and colours are animated. Nothing loops.
+ * - prefers-reduced-motion: no reveal, no sequence, no entrance, no smooth scrolling (see the end
+ *   of the file, and Reveal.tsx, which then never marks anything).
+ */
+
+html:has(.mk-page) {
+  scroll-behavior: smooth;
+}
+
+.mk-page {
+  isolation: isolate;
+}
+
+.mk-page section[id] {
+  scroll-margin-top: 88px;
+}
+
+/* ---------------------------------------------------------------- atmosphere */
+/*
+ * One warm light behind the product and a few architectural hairlines. It starts behind the
+ * transparent header and fades out before the feature band, so nothing competes with the content
+ * further down. The rim light itself belongs to the stage (.mk-rim, G3.6): it is drawn in the
+ * window's own coordinates, so it can never cross the copy or the next section.
+ */
+.mk-hero-bg {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 0;
+  height: 880px;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(48% 46% at 76% 30%, rgb(var(--accent) / 0.12), transparent 70%),
+    radial-gradient(40% 36% at 12% 0%, rgb(var(--text) / 0.035), transparent 70%);
+  -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 96%);
+  mask-image: linear-gradient(180deg, #000 55%, transparent 96%);
+}
+
+/* Fine vertical rules, like a drawing grid, only in the upper left of the hero. */
+.mk-hero-lines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    rgb(var(--border) / 0.7) 0 1px,
+    transparent 1px 120px
+  );
+  opacity: 0.45;
+  -webkit-mask-image: radial-gradient(55% 50% at 20% 18%, #000, transparent 75%);
+  mask-image: radial-gradient(55% 50% at 20% 18%, #000, transparent 75%);
+}
+
+:root[data-theme="light"] .mk-hero-bg {
+  background: radial-gradient(48% 46% at 76% 30%, rgb(var(--accent) / 0.06), transparent 70%),
+    radial-gradient(40% 36% at 12% 0%, rgb(255 255 255 / 0.85), transparent 70%);
+}
+
+@media (max-width: 1279px) {
+  .mk-hero-bg {
+    height: 1500px;
+  }
+}
+
+@media (max-width: 767px) {
+  .mk-hero-lines {
+    display: none;
+  }
+}
+
+/* Phone: only the neutral top light (A4). */
+@media (max-width: 639px) {
+  .mk-hero-bg,
+  :root[data-theme="light"] .mk-hero-bg {
+    height: 1400px;
+    background: radial-gradient(70% 30% at 30% 0%, rgb(var(--text) / 0.04), transparent 70%);
+  }
+}
+
+/* ---------------------------------------------------------------- hero type */
+.mk-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid rgb(var(--border-strong) / 0.4);
+  border-radius: 9999px;
+  background: rgb(var(--surface) / 0.7);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgb(var(--text-muted));
+}
+
+/*
+ * The hero headline (G3.6): lighter and more open than the global display style, scoped to the
+ * hero only (no token changes). Two lines at every width; the sizes were measured against the
+ * copy column so each line fits ("Answers grounded" / "in your knowledge.").
+ */
+.mk-h1 {
+  font-size: min(2.75rem, 10.2vw);
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+  font-weight: 480;
+}
+
+@media (min-width: 640px) {
+  .mk-h1 {
+    font-size: 3.5rem;
+    line-height: 1.04;
+  }
+}
+
+@media (min-width: 1024px) {
+  .mk-h1 {
+    font-size: 3.75rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  .mk-h1 {
+    font-size: 4rem;
+  }
+}
+
+/* ---------------------------------------------------------------- hero stage */
+.mk-stage {
+  position: relative;
+  margin: 0;
+}
+
+.mk-scene {
+  position: relative;
+  padding-top: 56px;
+  perspective: 2000px;
+}
+
+.mk-window {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid rgb(var(--border-strong) / 0.35);
+  border-radius: 18px;
+  background: rgb(var(--surface));
+  /* Ambient, contact, separation ring, lit top edge, and the edge facing the rim light. */
+  box-shadow:
+    0 60px 120px -40px rgb(0 0 0 / 0.8),
+    0 14px 28px -14px rgb(0 0 0 / 0.65),
+    0 0 0 1px rgb(var(--bg)),
+    inset 0 1px 0 rgb(var(--text) / 0.08),
+    inset -1px 0 0 rgb(var(--accent) / 0.22);
+}
+
+:root[data-theme="light"] .mk-window {
+  box-shadow:
+    0 40px 90px -36px rgb(22 22 24 / 0.2),
+    0 10px 22px -12px rgb(22 22 24 / 0.18),
+    inset 0 1px 0 rgb(255 255 255 / 0.7);
+}
+
+.mk-win-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 4px 6px;
+}
+
+.mk-win-main {
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.mk-win-sources {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Documents lying behind the window. */
+.mk-file {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 220px;
+  padding: 11px 14px;
+  border: 1px solid rgb(var(--border-strong) / 0.3);
+  border-radius: 12px;
+  background: rgb(var(--surface-raised));
+  box-shadow: 0 24px 50px -16px rgb(0 0 0 / 0.6);
+}
+
+:root[data-theme="light"] .mk-file {
+  box-shadow: 0 16px 34px -14px rgb(22 22 24 / 0.18);
+}
+
+.mk-file-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgb(var(--accent) / 0.14);
+  color: rgb(var(--accent));
+}
+
+.mk-file-a {
+  left: 24%;
+  top: 14px;
+  transform: rotate(-4deg);
+}
+
+.mk-file-b {
+  left: 60%;
+  top: -6px;
+  transform: rotate(3deg);
+}
+
+/*
+ * The light the window stands in, bounded (G3.6): the glow ends inside the stage's own bottom
+ * margin (well above the next section) and the horizon spans the window plus 10% each side.
+ */
+.mk-floor {
+  position: absolute;
+  z-index: 1;
+  left: -24px;
+  right: -10%;
+  bottom: -56px;
+  height: 72px;
+  background: radial-gradient(46% 40% at 50% 40%, rgb(var(--accent) / 0.22), transparent 72%);
+  pointer-events: none;
+}
+
+.mk-floor::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 40%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(var(--accent) / 0.7), transparent);
+}
+
+/* Paper: a neutral contact shadow and a quiet horizon, no orange glow. */
+:root[data-theme="light"] .mk-floor {
+  background: radial-gradient(46% 34% at 50% 36%, rgb(22 22 24 / 0.1), transparent 72%);
+}
+
+:root[data-theme="light"] .mk-floor::before {
+  background: linear-gradient(90deg, transparent, rgb(var(--border-strong) / 0.5), transparent);
+}
+
+/*
+ * The rim light (A2). The SVG covers a band from above the stage down to just below the window's
+ * top edge; its path ends behind the window (z-index 0, under the cards and the window), at about
+ * 58% of the window's width. Hard limits: it starts at 30% of the stage (well right of the copy
+ * column) and its band ends 40 px below the window's top edge, all of it behind the window.
+ */
+.mk-rim {
+  display: none;
+}
+
+@media (min-width: 1280px) {
+  .mk-rim {
+    position: absolute;
+    z-index: 0;
+    display: block;
+    left: 30%;
+    top: -150px;
+    /* Explicit size: an absolutely positioned SVG ignores `right` and would fall back to 300 px. */
+    width: calc(70% + 160px);
+    height: calc(150px + 64px + 40px);
+    overflow: visible;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      #000 0%,
+      #000 52%,
+      rgb(0 0 0 / 0.55) 80%,
+      transparent 98%
+    );
+    mask-image: linear-gradient(90deg, #000 0%, #000 52%, rgb(0 0 0 / 0.55) 80%, transparent 98%);
+  }
+}
+
+.mk-rim-line {
+  fill: none;
+  stroke: rgb(var(--accent));
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+.mk-rim-glow {
+  fill: none;
+  stroke: rgb(var(--accent));
+  stroke-width: 10px;
+  stroke-linecap: round;
+  opacity: 0.1;
+}
+
+:root[data-theme="light"] .mk-rim-line {
+  stroke-width: 1.25px;
+  opacity: 0.45;
+}
+
+:root[data-theme="light"] .mk-rim-glow {
+  display: none;
+}
+
+/* The honesty note and Replay under the stage (H7). */
+.mk-stage-caption {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  margin-top: 36px;
+}
+
+/* Below the floor glow wherever the floor is shown. */
+@media (min-width: 640px) {
+  .mk-stage-caption {
+    margin-top: 72px;
+  }
+}
+
+/* Wide screens: the window is angled, as if standing on the stage, and reaches into the margin. */
+@media (min-width: 1280px) {
+  .mk-scene {
+    padding-top: 64px;
+  }
+
+  .mk-window {
+    width: calc(100% + min(64px, max(0px, (100vw - 1300px) / 2)));
+    transform: rotateY(-11deg) rotateX(4deg);
+    transform-origin: 0% 50%;
+  }
+
+  /* Cards tuck behind the window by at most 12 px; their text stays clear of its top edge. */
+  .mk-file-a {
+    left: 26%;
+    top: -6px;
+    transform: rotateY(-11deg) rotateZ(-4deg);
+  }
+
+  .mk-file-b {
+    left: 62%;
+    top: -26px;
+    transform: rotateY(-11deg) rotateZ(3deg);
+  }
+
+  .mk-stage-caption {
+    justify-content: flex-start;
+  }
+}
+
+/* Tablet: flat and centred; the documents behind it are hidden, never clipped (G3.6). */
+@media (min-width: 640px) and (max-width: 1279px) {
+  .mk-stage {
+    max-width: 920px;
+    margin-inline: auto;
+  }
+
+  .mk-scene {
+    padding-top: 0;
+  }
+
+  .mk-file {
+    display: none;
+  }
+}
+
+/* Phone: the screen itself, without the sidebar or the documents behind it. */
+@media (max-width: 639px) {
+  .mk-scene {
+    padding-top: 0;
+  }
+
+  .mk-window {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 6px;
+    border-radius: 14px;
+  }
+
+  .mk-win-nav,
+  .mk-file,
+  .mk-floor {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- feature band */
+.mk-feature + .mk-feature {
+  border-top: 1px solid rgb(var(--border));
+}
+
+@media (min-width: 640px) {
+  .mk-feature {
+    padding-inline: 32px;
+  }
+
+  .mk-feature:nth-child(odd) {
+    padding-left: 0;
+  }
+
+  .mk-feature:nth-child(2) {
+    border-top: 0;
+  }
+
+  .mk-feature:nth-child(even) {
+    border-left: 1px solid rgb(var(--border));
+  }
+}
+
+@media (min-width: 1024px) {
+  .mk-feature + .mk-feature {
+    border-top: 0;
+    border-left: 1px solid rgb(var(--border));
+  }
+
+  .mk-feature:nth-child(3) {
+    padding-left: 32px;
+  }
+
+  .mk-feature:last-child {
+    padding-right: 0;
+  }
+}
+
+/* ---------------------------------------------------------------- how it works */
+.mk-grid-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(rgb(var(--border) / 0.55) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--border) / 0.55) 1px, transparent 1px);
+  background-size: 48px 48px;
+  -webkit-mask-image: radial-gradient(48% 46% at 72% 36%, #000, transparent 78%);
+  mask-image: radial-gradient(48% 46% at 72% 36%, #000, transparent 78%);
+}
+
+.mk-flow {
+  margin: 0;
+}
+
+.mk-flow-canvas {
+  position: relative;
+  width: 680px;
+  height: 380px;
+}
+
+.mk-flow-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.mk-flow-line {
+  fill: none;
+  stroke: rgb(var(--accent));
+  stroke-width: 1.25;
+  opacity: 0.8;
+}
+
+.mk-flow-cut,
+.mk-flow-x {
+  fill: none;
+  stroke: rgb(var(--text-subtle));
+  stroke-width: 1.25;
+}
+
+.mk-flow-cut {
+  stroke-dasharray: 3 4;
+}
+
+.mk-flow-docs {
+  position: absolute;
+  left: 0;
+  top: 24px;
+  width: 208px;
+  overflow: hidden;
+  border: 1px solid rgb(var(--border-strong) / 0.35);
+  border-radius: 14px;
+  background: rgb(var(--surface));
+  box-shadow: var(--shadow-float);
+}
+
+.mk-flow-doc {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px;
+  border-top: 1px solid rgb(var(--border));
+}
+
+.mk-flow-core {
+  position: absolute;
+  left: 276px;
+  top: 126px;
+  display: flex;
+  width: 128px;
+  height: 128px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border: 1px solid rgb(var(--accent) / 0.55);
+  border-radius: 26px;
+  background: radial-gradient(circle at 50% 25%, rgb(var(--surface-raised)), rgb(var(--surface)));
+  box-shadow:
+    0 0 0 7px rgb(var(--accent) / 0.06),
+    0 0 64px -6px rgb(var(--accent) / 0.5),
+    inset 0 1px 0 rgb(var(--text) / 0.08);
+}
+
+.mk-flow-n {
+  width: auto;
+  height: 42px;
+  color: rgb(var(--text));
+}
+
+.mk-flow-word {
+  padding-left: 0.32em;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  color: rgb(var(--text));
+}
+
+.mk-flow-note {
+  position: absolute;
+  white-space: nowrap;
+}
+
+.mk-flow-note-in {
+  left: 222px;
+  top: 52px;
+}
+
+.mk-flow-note-out {
+  left: 414px;
+  top: 52px;
+}
+
+.mk-flow-note-cut {
+  left: 216px;
+  top: 292px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.mk-flow-out {
+  position: absolute;
+  left: 492px;
+  top: 80px;
+  display: flex;
+  width: 188px;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mk-flow-pill {
+  display: flex;
+  height: 48px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border: 1px solid rgb(var(--border-strong) / 0.35);
+  border-radius: 12px;
+  background: rgb(var(--surface));
+}
+
+/* Phone: the same flow, top to bottom, joined by short rules. */
+@media (max-width: 767px) {
+  .mk-flow-canvas {
+    display: flex;
+    width: auto;
+    height: auto;
+    flex-direction: column;
+    align-items: center;
+    gap: 32px;
+  }
+
+  .mk-flow-lines,
+  .mk-flow-note {
+    display: none;
+  }
+
+  .mk-flow-docs,
+  .mk-flow-core,
+  .mk-flow-out {
+    position: relative;
+    left: auto;
+    top: auto;
+  }
+
+  .mk-flow-docs,
+  .mk-flow-out {
+    width: 100%;
+  }
+
+  .mk-flow-out {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mk-flow-core::before,
+  .mk-flow-core::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    width: 1px;
+    height: 32px;
+    background: rgb(var(--accent) / 0.7);
+  }
+
+  .mk-flow-core::before {
+    bottom: 100%;
+  }
+
+  .mk-flow-core::after {
+    top: 100%;
+  }
+}
+
+/* ---------------------------------------------------------------- product, runs on, close */
+.mk-product-light {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(46% 36% at 50% 0%, rgb(var(--accent) / 0.08), transparent 72%);
+}
+
+.mk-runs {
+  color: rgb(var(--text-muted));
+  transition: color 200ms ease;
+}
+
+li:hover > .mk-runs {
+  color: rgb(var(--text));
+}
+
+.mk-close {
+  background: linear-gradient(
+    100deg,
+    rgb(var(--surface)) 0%,
+    rgb(var(--surface)) 38%,
+    rgb(var(--bg))
+  );
+}
+
+.mk-close-light {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(42% 75% at 86% 26%, rgb(var(--accent) / 0.2), transparent 72%);
+}
+
+.mk-facade {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: min(68%, 780px);
+  height: 100%;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 38%);
+  mask-image: linear-gradient(90deg, transparent, #000 38%);
+}
+
+.mk-fin {
+  fill: none;
+  stroke: rgb(var(--text-subtle));
+  stroke-width: 1;
+}
+
+.mk-window-light {
+  stroke: rgb(var(--accent));
+  stroke-width: 4;
+  opacity: 0.5;
+}
+
+.mk-roof {
+  fill: none;
+  stroke: rgb(var(--accent));
+  stroke-width: 2;
+}
+
+.mk-roof-glow {
+  fill: none;
+  stroke: rgb(var(--accent));
+  stroke-width: 22;
+  opacity: 0.1;
+}
+
+@media (max-width: 1023px) {
+  .mk-facade {
+    width: 100%;
+    opacity: 0.35;
+  }
+}
+
+/* ---------------------------------------------------------------- scroll reveal */
+[data-reveal="pending"] {
+  opacity: 0;
+  transform: translateY(14px);
+}
+
+[data-reveal="shown"] {
+  transition:
+    opacity 620ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    transform 620ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition-delay: calc(var(--mk-i, 0) * 70ms);
+}
+
+/* The stage rises further and slower than text. */
+.mk-stage-wrap[data-reveal="pending"] {
+  transform: translateY(36px);
+}
+
+.mk-stage-wrap[data-reveal="shown"] {
+  transition-duration: 1000ms;
+}
+
+.mk-stage-wrap[data-reveal="shown"] .mk-file {
+  animation: mk-fade 900ms ease-out both;
+  animation-delay: 500ms;
+}
+
+/* The rim draws itself once as the stage enters; its glow follows. Without a script it is there. */
+.mk-stage-wrap[data-reveal] .mk-rim-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.mk-stage-wrap[data-reveal="pending"] .mk-rim-line {
+  stroke-dashoffset: 1;
+}
+
+.mk-stage-wrap[data-reveal="shown"] .mk-rim-line {
+  transition: stroke-dashoffset 1200ms cubic-bezier(0.2, 0.7, 0.2, 1) 600ms;
+}
+
+.mk-stage-wrap[data-reveal="shown"] .mk-rim-glow {
+  animation: mk-fade 600ms ease-out 1200ms both;
+}
+
+/* ---------------------------------------------------------------- micro-interactions */
+.mk-link {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  background-size: 0 1px;
+  transition:
+    background-size 200ms ease,
+    color 150ms ease;
+}
+
+.mk-link:hover,
+.mk-link:focus-visible {
+  background-size: 100% 1px;
+}
+
+.mk-cta {
+  transition:
+    transform 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 200ms ease;
+}
+
+.mk-cta:hover {
+  transform: translateY(-1px);
+}
+
+.mk-cta:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.mk-cta-primary:hover {
+  box-shadow: 0 8px 28px rgb(var(--accent) / 0.22);
+}
+
+.mk-cta .mk-arrow {
+  transition: transform 200ms ease;
+}
+
+.mk-cta:hover .mk-arrow,
+.mk-cta:focus-visible .mk-arrow {
+  transform: translateX(3px);
+}
+
+.mk-menu[data-state="open"] {
+  animation: mk-menu-in 180ms ease-out;
+}
+
+.mk-overlay[data-state="open"] {
+  animation: mk-fade 180ms ease-out;
+}
+
+@keyframes mk-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes mk-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------------------------------------------------------------- specimen sequence */
+/*
+ * One pass, started by data-play="true" when a specimen scrolls into view. The question and the
+ * answer are there from the start: nothing is typed and nothing pretends to be generated. The
+ * sequence only directs the eye along the path a reader takes when checking an answer:
+ *   0.5 s  the citation marks in the answer
+ *   1.1 s  the passages
+ *   1.9 s  the rule beside each cited passage turns orange; its match bar fills
+ *   2.2 s  the supporting words are marked
+ */
+.mk-preview[data-play="true"] .mk-cite {
+  animation: mk-pop 320ms cubic-bezier(0.3, 1.4, 0.5, 1) both;
+  animation-delay: calc(500ms + var(--mk-i, 0) * 160ms);
+}
+
+.mk-preview[data-play="true"] .mk-meta {
+  animation: mk-fade 400ms ease-out 900ms both;
+}
+
+.mk-preview[data-play="true"] .mk-source {
+  animation: mk-rise 480ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(1100ms + var(--mk-i, 0) * 180ms);
+}
+
+.mk-preview[data-play="true"] .mk-source-cited {
+  animation:
+    mk-rise 480ms cubic-bezier(0.2, 0.7, 0.2, 1) both,
+    mk-highlight 700ms ease-out both;
+  animation-delay: calc(1100ms + var(--mk-i, 0) * 180ms), 1900ms;
+}
+
+.mk-preview[data-play="true"] .mk-match {
+  animation: mk-grow 700ms cubic-bezier(0.2, 0.7, 0.2, 1) 1900ms both;
+  transform-origin: left;
+}
+
+@keyframes mk-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes mk-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes mk-highlight {
+  from {
+    border-color: rgb(var(--border));
+  }
+}
+
+@keyframes mk-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* The words an answer rests on, marked inside the passage. */
+.mk-evidence {
+  border-radius: 2px;
+  background-color: rgb(var(--accent) / 0.18);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  color: rgb(var(--text));
+  padding: 1px 2px;
+}
+
+.mk-preview[data-play="true"] .mk-evidence {
+  animation: mk-evidence-in 600ms ease-out 2200ms both;
+}
+
+@keyframes mk-evidence-in {
+  from {
+    background-color: transparent;
+  }
+}
+
+@media (forced-colors: active) {
+  .mk-evidence {
+    outline: 1px solid CanvasText;
+  }
+}
+
+/*
+ * Connectors draw themselves once, when their section is revealed. Like everything else here,
+ * the hidden start exists only while Reveal has marked an ancestor; otherwise the line is there.
+ */
+[data-reveal="pending"] .mk-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+[data-reveal="shown"] .mk-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 1000ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition-delay: calc(300ms + var(--mk-i, 0) * 90ms);
+}
+
+/* ---------------------------------------------------------------- reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  html:has(.mk-page) {
+    scroll-behavior: auto;
+  }
+
+  /* Final state at once: no hidden starting state, no delays, no movement on hover. */
+  .mk-page [data-reveal],
+  .mk-page [data-reveal="pending"] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .mk-page .mk-draw,
+  .mk-page .mk-rim-line {
+    stroke-dashoffset: 0 !important;
+    transition: none !important;
+  }
+
+  .mk-page .mk-preview *,
+  .mk-page .mk-file,
+  .mk-page .mk-rim-glow,
+  .mk-menu,
+  .mk-overlay {
+    animation: none !important;
+  }
+
+  .mk-cta:hover,
+  .mk-cta:active,
+  .mk-cta:hover .mk-arrow,
+  .mk-feature:hover svg {
+    transform: none !important;
+  }
+
+  .mk-replay {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- aerial opening (design workstream) */
+/*
+ * A drone pass over a contour landscape (AerialField.tsx). The plane is tilted in CSS 3D and
+ * glides forward once over 6.5 s, then rests (the page must be still within seconds); the horizon dissolves into the page with a CSS mask.
+ * Strokes stay faint (the brightest line is 16% of the text colour) so nothing competes with the
+ * headline; the copy column additionally sits over the darkest part of the haze.
+ */
+.mk-aerial {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  perspective: 900px;
+  perspective-origin: 50% 0%;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 18%,
+    #000 52%,
+    #000 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(180deg, transparent 18%, #000 52%, #000 84%, transparent 100%);
+}
+
+.mk-aerial-plane {
+  position: absolute;
+  left: -12%;
+  right: -12%;
+  top: 0;
+  height: 135%;
+  transform-origin: 50% 0%;
+  transform: rotateX(54deg) translate3d(0, -4%, 0) rotateZ(-3deg);
+  animation: mk-aerial-glide 6.5s cubic-bezier(0.12, 0.6, 0.2, 1) 0.1s both;
+}
+
+@keyframes mk-aerial-glide {
+  from {
+    transform: rotateX(54deg) translate3d(0, 10%, 0) rotateZ(0deg) scale(1.06);
+  }
+}
+
+.mk-aerial-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.mk-aerial-lines path {
+  stroke: rgb(var(--text) / 0.085);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.mk-aerial-lines path.is-major {
+  stroke: rgb(var(--text) / 0.2);
+}
+
+.mk-beacon {
+  opacity: 0;
+  animation: mk-beacon-in 900ms var(--ease) both;
+}
+
+.mk-beacon-core {
+  fill: rgb(var(--accent));
+}
+
+.mk-beacon-halo {
+  fill: rgb(var(--accent) / 0.28);
+}
+
+.mk-beacon-ring {
+  fill: none;
+  stroke: rgb(var(--accent) / 0.55);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+@keyframes mk-beacon-in {
+  to {
+    opacity: 1;
+  }
+}
+
+/* The horizon glow and the shade under the copy column. */
+.mk-aerial-haze {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(80% 40% at 50% 8%, rgb(var(--accent) / 0.07), transparent 70%),
+    linear-gradient(90deg, rgb(var(--bg) / 0.7) 0%, rgb(var(--bg) / 0.25) 40%, transparent 62%);
+}
+
+:root[data-theme="light"] .mk-aerial-lines path {
+  stroke: rgb(var(--text) / 0.08);
+}
+
+:root[data-theme="light"] .mk-aerial-lines path.is-major {
+  stroke: rgb(var(--text) / 0.14);
+}
+
+/* The closing panel reuses the terrain, still, on its right half. */
+.mk-aerial--close {
+  inset: 0 0 0 38%;
+  height: 100%;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 40%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 40%);
+}
+
+.mk-aerial--close .mk-aerial-plane {
+  animation: none;
+  transform: rotateX(58deg) translate3d(0, -4%, 0) rotateZ(6deg);
+}
+
+.mk-aerial--close .mk-aerial-haze {
+  background: radial-gradient(50% 60% at 70% 20%, rgb(var(--accent) / 0.12), transparent 70%);
+}
+
+@media (max-width: 1279px) {
+  .mk-aerial--hero {
+    height: 46%;
+  }
+}
+
+@media (max-width: 639px) {
+  .mk-aerial--hero {
+    height: 34%;
+    opacity: 0.7;
+  }
+}
+
+/* ---------------------------------------------------------------- agents chapter */
+.mk-run {
+  background: rgb(var(--surface) / 0.7);
+  box-shadow:
+    0 40px 80px -40px rgb(0 0 0 / 0.6),
+    inset 0 1px 0 rgb(var(--text) / 0.04);
+}
+
+:root[data-theme="light"] .mk-run {
+  background: rgb(var(--surface-raised));
+  box-shadow: 0 30px 60px -36px rgb(22 22 24 / 0.25);
+}
+
+.mk-run-step {
+  position: relative;
+}
+
+.mk-run-step::before {
+  content: "";
+  position: absolute;
+  left: 11.5px;
+  top: 26px;
+  bottom: -6px;
+  width: 1px;
+  background: rgb(var(--border));
+}
+
+.mk-run-step:last-child::before {
+  display: none;
+}
+
+[data-reveal="shown"] .mk-run-step {
+  animation: mk-run-step-in 520ms var(--ease) both;
+  animation-delay: calc(240ms + var(--mk-i, 0) * 160ms);
+}
+
+@keyframes mk-run-step-in {
+  from {
+    translate: 0 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mk-aerial-plane,
+  .mk-beacon,
+  [data-reveal="shown"] .mk-run-step {
+    animation: none !important;
+  }
+
+  .mk-beacon {
+    opacity: 1;
+  }
+}

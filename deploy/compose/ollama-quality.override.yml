@@ -1,0 +1,51 @@
+# Quality-model profile (G2.12, ADR-0034): qwen3:14b as an OPT-IN second local model.
+# Use only together with ollama.override.yml, on a host with about 16 GiB RAM to spare:
+#
+# 1. Download the model once (about 9.3 GB; verifies the pinned weights digest):
+#    docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/ollama.override.yml \
+#      -f deploy/compose/ollama-quality.override.yml --env-file .env \
+#      --profile llm-models-quality run --rm ollama-quality-model-pull
+# 2. Start the stack with all three files, and add a `tier = "quality"` route for qwen3:14b with
+#    `think = false` to your models file (deploy/llm/models.example.toml).
+# 3. Each workspace that should use it: an owner or admin sets `quality_models_enabled: true`
+#    (PATCH /v1/tenant). Requests reach it only by naming its alias; the default stays llama3.2:3b.
+#
+# Why a separate file: qwen3:14b Q4_K_M at num_ctx 8192 on CPU peaks at 11.67 GiB of anonymous
+# memory (cgroup kernel peak, G2.13; no page cache), against 4.86 GiB for llama3.2:3b. The
+# default 6g limit in ollama.override.yml stays unchanged; only this profile raises it. One Ollama server holds one
+# model at a time (OLLAMA_MAX_LOADED_MODELS=1): switching between the two unloads one and loads
+# the other (measured 2-7 s), so mixed traffic pays that cost.
+#
+# Latency on the workstation CPU (G2.11): median about 13-15 s, p95 about 20-25 s per answer, about
+# 3.5-4x llama3.2:3b. Give its route its own deadline (`timeout_seconds = 120`, G2.13); the
+# per-workspace quality limits (ADR-0035) apply. Not feasible on an 8 GB host.
+
+services:
+  ollama:
+    mem_limit: 16g
+
+  ollama-quality-model-pull:
+    # Same pinned image and procedure as ollama-model-pull, for the quality model only.
+    image: ollama/ollama:0.40.17@sha256:ccc42bcd3d5fcf7ab0d532b300382154e1a4da56fc666bdb313b78ebdd912754
+    profiles: [llm-models-quality]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        set -e;
+        ollama serve >/tmp/serve.log 2>&1 &
+        for i in $$(seq 1 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done;
+        ollama pull "$$NEXUS_OLLAMA_MODEL";
+        test -f "/root/.ollama/models/blobs/sha256-$$NEXUS_OLLAMA_MODEL_SHA256"
+        || { echo "model weights do not match the pinned digest"; exit 1; };
+        echo "OK $$NEXUS_OLLAMA_MODEL weights sha256:$$NEXUS_OLLAMA_MODEL_SHA256";
+        ollama list
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      NEXUS_OLLAMA_MODEL: qwen3:14b
+      # registry.ollama.ai/library/qwen3:14b (= 14b-q4_K_M, manifest bdbd181c33f2...): model layer,
+      # 9,276,184,896 bytes, Q4_K_M, 14.8B parameters, Apache 2.0 (verified in G2.11).
+      NEXUS_OLLAMA_MODEL_SHA256: a8cc1361f3145dc01f6d77c6c82c9116b9ffe3c97b34716fe20418455876c40e
+    volumes:
+      - ollama_models:/root/.ollama
+    networks: [default]
+    restart: "no"

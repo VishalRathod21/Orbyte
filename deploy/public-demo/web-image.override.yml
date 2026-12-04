@@ -1,0 +1,7 @@
+# Orbyte public-demo on a workstation (deploy/public-demo/README.md). The production Compose file
+# uses ONE tag, NEXUS_IMAGE_TAG, for both images. The accepted pair has two different tags
+# (nexus-backend:m7-rc1-f7 and nexus-web:orbyte-m73), so this file names the web image separately
+# instead of re-tagging anything. Nothing else is changed.
+services:
+  web:
+    image: nexus-web:${NEXUS_WEB_IMAGE_TAG:?set NEXUS_WEB_IMAGE_TAG, for example orbyte-m73}

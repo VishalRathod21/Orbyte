@@ -1,0 +1,30 @@
+# Reverse proxy to the API. Rendered by entrypoint.sh; included by each API location.
+proxy_pass $nexus_api;
+proxy_http_version 1.1;
+proxy_set_header Connection "";
+
+proxy_set_header Host $http_host;
+proxy_set_header X-Request-ID $nexus_request_id;
+# The API trusts these from this proxy only (FORWARDED_ALLOW_IPS). They are set here, never
+# appended to, so a client can't supply its own address or scheme.
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto ${NEXUS_WEB_FORWARDED_PROTO};
+proxy_set_header X-Forwarded-Host $http_host;
+proxy_set_header Forwarded "";
+proxy_set_header X-Real-IP "";
+
+proxy_connect_timeout 5s;
+proxy_send_timeout 60s;
+# Longer than the longest model deadline the API allows (600 s), so a slow answer ends with the
+# API's own 504, not this proxy's. A client that disconnects closes the upstream request too
+# (proxy_ignore_client_abort is off); what the API then does with the work is its own business.
+proxy_read_timeout ${NEXUS_WEB_API_READ_TIMEOUT_SECONDS}s;
+proxy_redirect off;
+gzip off;
+
+# Only errors generated here are replaced; API error responses pass through as they are.
+error_page 502 503 = @api_unreachable;
+error_page 504 = @api_timeout;
+
+include /tmp/nexus-web/inc/headers-api.inc;
+add_header Cache-Control $nexus_api_cache_control always;

@@ -1,0 +1,70 @@
+# Public-demo / release-candidate override (Milestone 7.2). Adds to docker-compose.prod.yml and
+# ollama.override.yml; changes nothing in them:
+#
+#   docker compose -f deploy/compose/docker-compose.prod.yml -f deploy/compose/ollama.override.yml \
+#     -f deploy/compose/public-demo.override.yml --env-file .env --env-file deploy/compose/prod.env \
+#     --profile app up -d
+#
+# 1. CPU budget: every service is pinned to the SAME two logical CPUs (NEXUS_CPUSET, default
+#    "0,1"). The containers share them, so the whole stack together uses at most 2 CPUs, the
+#    target host's size. On a host with exactly 2 CPUs "0,1" is the whole machine. On a larger
+#    host choose two CPUs that are not hyperthread siblings
+#    (/sys/devices/system/cpu/cpu*/topology/thread_siblings_list). Docker cannot cap the sum
+#    any other way (per-service `cpus` limits each container, not the total).
+# 2. Models: deploy/llm/models.public-demo.toml, llama3.2:3b ONLY (owner decision A10, README
+#    15.11 of docs/reports/milestone-7). Answers, rag_qa agents and agents that name no model use
+#    `local` (180 s deadline). There is no qwen route: an agent naming `qwen` is refused and the
+#    model server never loads qwen3:14b. qwen3:14b (tool-using agents with approvals) is only in
+#    the large-memory workstation profile, workstation-qwen.override.yml, which needs about 13 GiB
+#    or more for the stack and is not suitable for the 12 GB target host.
+# 3. Model server: keeps the loaded model in memory until it is replaced (OLLAMA_KEEP_ALIVE=-1),
+#    so answers do not pay a cold load after idle time. One model at a time, as shipped
+#    (OLLAMA_MAX_LOADED_MODELS=1). Memory limit NEXUS_OLLAMA_MEM_LIMIT, default 6g: the same as
+#    ollama.override.yml, measured for llama3.2:3b at num_ctx 8192 (about 3.8-4.9 GiB). It also
+#    means a 14B model could not be loaded here by mistake.
+# 4. Model threads (M7.2 F-7): Ollama sizes its runner from the HOST's CPU count, not the cpuset
+#    (12 threads on a 24-CPU host pinned to 2 CPUs: every call timed out). api and both agent
+#    workers send NEXUS_LLM_OLLAMA_NUM_THREAD with each call: NEXUS_OLLAMA_NUM_THREAD, default 2,
+#    must equal the number of CPUs in NEXUS_CPUSET. All three send the same value (a different
+#    value makes Ollama reload the model).
+# No new service, image, network or dependency. Secrets stay in the env files, never here.
+x-two-cpus: &two-cpus
+  cpuset: "${NEXUS_CPUSET:-0,1}"
+x-models-env: &models-env
+  NEXUS_LLM_MODELS_FILE: /run/nexus/models.toml
+  NEXUS_RAG_MODEL_ALIAS: local
+  NEXUS_LLM_OLLAMA_NUM_THREAD: ${NEXUS_OLLAMA_NUM_THREAD:-2}
+x-models-file: &models-file "../llm/models.public-demo.toml:/run/nexus/models.toml:ro"
+
+services:
+  web: *two-cpus
+  postgres: *two-cpus
+  redis: *two-cpus
+  rabbitmq: *two-cpus
+  seaweedfs: *two-cpus
+  seaweedfs-init: *two-cpus
+  qdrant: *two-cpus
+  migrate: *two-cpus
+  worker: *two-cpus
+  ingest-worker: *two-cpus
+  retention-worker: *two-cpus
+  beat: *two-cpus
+  embedding-model-pull: *two-cpus
+  ollama-model-pull: *two-cpus
+  api:
+    cpuset: "${NEXUS_CPUSET:-0,1}"
+    environment: *models-env
+    volumes: [*models-file]
+  agent-worker:
+    cpuset: "${NEXUS_CPUSET:-0,1}"
+    environment: *models-env
+    volumes: [*models-file]
+  agent-resume-worker:
+    cpuset: "${NEXUS_CPUSET:-0,1}"
+    environment: *models-env
+    volumes: [*models-file]
+  ollama:
+    cpuset: "${NEXUS_CPUSET:-0,1}"
+    mem_limit: ${NEXUS_OLLAMA_MEM_LIMIT:-6g}
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"

@@ -1,0 +1,501 @@
+# Nexus — production-like single-host deployment (G2.19, ADR-0037). Guide: docs/deployment.md.
+#
+# This file is complete on its own. Do NOT combine it with docker-compose.yml (development):
+#   docker compose -f deploy/compose/docker-compose.prod.yml \
+#     --env-file .env --env-file deploy/compose/prod.env up -d --build --wait
+# (`.env` holds the generated secrets; `prod.env` is your copy of prod.env.example.)
+#
+# What differs from the development file:
+#   * One public entry point: `web` (nginx) serves the app and proxies /v1 to the api on the same
+#     origin. It is the ONLY service with a host port. PostgreSQL, Redis, RabbitMQ, SeaweedFS,
+#     Qdrant and the api publish nothing.
+#   * NEXUS_ENV=production: Secure cookies, https origins, JSON logs, no fake providers and
+#     Qdrant over TLS are enforced by the backend at startup.
+#   * TLS: `web` terminates public TLS (or sits behind your TLS proxy, NEXUS_WEB_TLS_MODE=proxy);
+#     Qdrant serves TLS inside the stack with a certificate from your internal CA.
+#   * Every container: no-new-privileges, log rotation, restart policy, memory limit. Nexus'
+#     own containers also run non-root, read-only, with all capabilities dropped.
+#   * No profiles: `up` starts everything. The one-off jobs (migrate, seaweedfs-init) run first.
+#
+# Optional local model runtime: add `-f deploy/compose/ollama.override.yml` (it defines the
+# `ollama` service on its own internal network; see docs/deployment.md, "Local models").
+#
+# Images are the same pinned references as docker-compose.yml (scripts/check_compose_parity.py
+# fails when they drift).
+
+name: nexus-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-app-env: &app-env
+  NEXUS_ENV: production
+  NEXUS_LOG_LEVEL: ${NEXUS_CONTAINER_LOG_LEVEL:-INFO}
+  NEXUS_LOG_FORMAT: json
+  NEXUS_DATABASE_URL: postgresql+asyncpg://nexus_app:${NEXUS_DB_APP_PASSWORD:?}@postgres:5432/nexus
+  NEXUS_REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+  NEXUS_CELERY_BROKER_URL: amqp://nexus:${RABBITMQ_PASSWORD:?}@rabbitmq:5672//
+  NEXUS_CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?}@redis:6379/1
+  NEXUS_S3_ENDPOINT_URL: http://seaweedfs:8333
+  NEXUS_S3_BUCKET: ${NEXUS_S3_BUCKET:-nexus}
+  NEXUS_S3_REGION: us-east-1
+  NEXUS_S3_ACCESS_KEY_ID: ${S3_APP_ACCESS_KEY:?}
+  NEXUS_S3_SECRET_ACCESS_KEY: ${S3_APP_SECRET_KEY:?}
+  # Self-signup stays off unless you turn it on deliberately; invite people instead.
+  NEXUS_SIGNUP_ENABLED: ${NEXUS_PROD_SIGNUP_ENABLED:-false}
+  NEXUS_AUTH_COOKIE_SECURE: "true"
+  # The one origin users open. The backend refuses anything but https here.
+  NEXUS_AUTH_ALLOWED_ORIGINS: ${NEXUS_PUBLIC_ORIGIN:?set NEXUS_PUBLIC_ORIGIN, for example https://nexus.example.com}
+  NEXUS_CSRF_SECRET: ${NEXUS_CSRF_SECRET:?}
+  NEXUS_CSRF_PREVIOUS_SECRETS: ${NEXUS_CSRF_PREVIOUS_SECRETS:-}
+  NEXUS_JWT_KEY_ID: ${NEXUS_JWT_KEY_ID:?}
+  NEXUS_JWT_SIGNING_KEY: ${NEXUS_JWT_SIGNING_KEY:?}
+  NEXUS_JWT_PREVIOUS_PUBLIC_KEYS: ${NEXUS_JWT_PREVIOUS_PUBLIC_KEYS:-}
+
+# Qdrant over TLS (required in production). SSL_CERT_FILE makes the Qdrant client trust your
+# internal CA. It replaces the default trust store of the process: if you later enable an
+# external model provider, mount a bundle that contains the public CAs as well.
+x-qdrant-env: &qdrant-env
+  NEXUS_QDRANT_URL: https://qdrant:6333
+  SSL_CERT_FILE: /run/nexus/ca/ca.crt
+
+x-internal-ca: &internal-ca
+  ${NEXUS_TLS_DIR:?set NEXUS_TLS_DIR to the directory with the certificates}/ca.crt:/run/nexus/ca/ca.crt:ro
+
+x-embedding-env: &embedding-env
+  NEXUS_EMBEDDING_PROVIDER: fastembed
+  NEXUS_EMBEDDING_CACHE_DIR: /models/fastembed
+  # ONNX Runtime threads per inference (G3.5 C). 4 unless measured otherwise on the host.
+  NEXUS_EMBEDDING_THREADS: ${NEXUS_EMBEDDING_THREADS:-4}
+  HF_HUB_OFFLINE: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+
+x-backend: &backend
+  image: nexus-backend:${NEXUS_IMAGE_TAG:?set NEXUS_IMAGE_TAG to the release you are deploying}
+  build:
+    context: ../../backend
+    dockerfile: ../deploy/docker/backend.Dockerfile
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: *logging
+
+services:
+  # ------------------------------------------------------------------ public entry point
+  web:
+    image: nexus-web:${NEXUS_IMAGE_TAG:?set NEXUS_IMAGE_TAG to the release you are deploying}
+    build:
+      context: ../../frontend
+      dockerfile: ../deploy/docker/web.Dockerfile
+      additional_contexts:
+        webconf: ../web
+    environment:
+      # terminate: this container holds the certificate. proxy: your TLS proxy is in front.
+      NEXUS_WEB_TLS_MODE: ${NEXUS_WEB_TLS_MODE:?set NEXUS_WEB_TLS_MODE to terminate or proxy}
+      NEXUS_WEB_SERVER_NAME: ${NEXUS_PUBLIC_HOST:?set NEXUS_PUBLIC_HOST, for example nexus.example.com}
+      NEXUS_WEB_PUBLIC_HTTPS_PORT: ${NEXUS_WEB_HTTPS_PORT:-443}
+      NEXUS_WEB_TRUSTED_PROXIES: ${NEXUS_WEB_TRUSTED_PROXIES:-}
+      NEXUS_WEB_HSTS_MAX_AGE: ${NEXUS_WEB_HSTS_MAX_AGE:-}
+      NEXUS_WEB_API_UPSTREAM: api:8000
+    volumes:
+      # tls.crt (certificate chain) and tls.key, readable by uid 101. Unused in proxy mode.
+      - ${NEXUS_TLS_DIR:?set NEXUS_TLS_DIR to the directory with the certificates}/web:/run/nexus/tls:ro
+    # The only host ports of the stack. NEXUS_WEB_BIND_ADDRESS has no default on purpose:
+    # 127.0.0.1 keeps the site on this machine; 0.0.0.0 (or one interface) makes it public.
+    ports:
+      - "${NEXUS_WEB_BIND_ADDRESS:?set NEXUS_WEB_BIND_ADDRESS (127.0.0.1 = this machine only)}:${NEXUS_WEB_HTTPS_PORT:-443}:8443"
+      - "${NEXUS_WEB_BIND_ADDRESS:?}:${NEXUS_WEB_HTTP_PORT:-80}:8080"
+    networks:
+      edge_net:
+        ipv4_address: ${NEXUS_EDGE_WEB_IP:-172.31.250.2}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Starts without the api: static files and liveness don't depend on it, and API calls
+    # answer 502 problem+json until it is up. The health check is liveness of nginx only.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/_web/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    stop_grace_period: 30s
+    # Measured on the workstation (G2.19): see docs/deployment.md, "Resources".
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *logging
+
+  # ------------------------------------------------------------------ data services (no host ports)
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?}
+      POSTGRES_DB: nexus
+      NEXUS_DB_OWNER_PASSWORD: ${NEXUS_DB_OWNER_PASSWORD:?}
+      NEXUS_DB_APP_PASSWORD: ${NEXUS_DB_APP_PASSWORD:?}
+      # Milestone 4.1: the retention worker's role (nexus_purge). Optional for initdb; without it
+      # the role exists but cannot sign in, and the retention-worker refuses to start.
+      NEXUS_DB_PURGE_PASSWORD: ${NEXUS_DB_PURGE_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ../postgres/bootstrap.sql:/nexus/bootstrap.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nexus"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    # Lets PostgreSQL finish a fast shutdown and write its checkpoint.
+    stop_grace_period: 60s
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7.4-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    # Ephemeral by design (not a source of truth): no persistence; only keys with a TTL are evicted.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --save '' --appendonly no --maxmemory 256mb --maxmemory-policy volatile-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 320m
+    restart: unless-stopped
+    logging: *logging
+
+  rabbitmq:
+    # Same pinned image as development. Its management UI listens inside the container only:
+    # no port is published.
+    image: rabbitmq:4.0-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: nexus
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 60s
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.50
+    entrypoint: ["/bin/sh", "/nexus/entrypoint.sh"]
+    environment:
+      S3_ADMIN_ACCESS_KEY: ${S3_ADMIN_ACCESS_KEY:?}
+      S3_ADMIN_SECRET_KEY: ${S3_ADMIN_SECRET_KEY:?}
+      S3_APP_ACCESS_KEY: ${S3_APP_ACCESS_KEY:?}
+      S3_APP_SECRET_KEY: ${S3_APP_SECRET_KEY:?}
+      # Milestone 4.1 final follow-up: NO deletion-ledger bucket or identity here. In production
+      # the ledger lives on a separate S3-compatible service (retention-worker below).
+      NEXUS_S3_BUCKET: ${NEXUS_S3_BUCKET:-nexus}
+    volumes:
+      - seaweedfs:/data
+      - ./seaweedfs/entrypoint.sh:/nexus/entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
+  seaweedfs-init:
+    image: chrislusf/seaweedfs:4.50
+    entrypoint: ["/bin/sh", "/nexus/init-bucket.sh"]
+    environment:
+      NEXUS_S3_BUCKET: ${NEXUS_S3_BUCKET:-nexus}
+    volumes:
+      - ./seaweedfs/init-bucket.sh:/nexus/init-bucket.sh:ro
+    depends_on:
+      seaweedfs: { condition: service_healthy }
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    logging: *logging
+
+  qdrant:
+    # Docker Hub multi-arch index (amd64 + arm64), pinned by digest; runs as 1000:1000.
+    image: qdrant/qdrant:v1.20.2-unprivileged@sha256:f60765106f26981dabc593d88fe4d0c8138893442c7c59d62257390891b65277
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?}
+      QDRANT__SERVICE__READ_ONLY_API_KEY: ${QDRANT_READ_ONLY_API_KEY:?}
+      QDRANT__TELEMETRY_DISABLED: "true"
+      QDRANT_INIT_FILE_PATH: /tmp/.qdrant-initialized
+      # TLS for the REST API: the certificate must name `qdrant` and chain to ca.crt.
+      QDRANT__SERVICE__ENABLE_TLS: "true"
+      QDRANT__TLS__CERT: /run/nexus/tls/tls.crt
+      QDRANT__TLS__KEY: /run/nexus/tls/tls.key
+    volumes:
+      - qdrant_storage:/qdrant/storage
+      - qdrant_snapshots:/qdrant/snapshots
+      # tls.crt and tls.key, readable by uid 1000.
+      - ${NEXUS_TLS_DIR:?}/qdrant:/run/nexus/tls:ro
+    # Internal network only: no host port, no route out (ADR-0022).
+    networks: [qdrant_net]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Proves only that the port is listening. Real readiness is the authenticated, TLS-verified
+    # check in the api's /readyz.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 30s
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+
+  # ------------------------------------------------------------------ application
+  migrate:
+    <<: *backend
+    command: ["migrate"]
+    environment:
+      NEXUS_LOG_LEVEL: ${NEXUS_CONTAINER_LOG_LEVEL:-INFO}
+      NEXUS_LOG_FORMAT: json
+      NEXUS_DATABASE_MIGRATION_URL: postgresql+asyncpg://nexus_owner:${NEXUS_DB_OWNER_PASSWORD:?}@postgres:5432/nexus
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: ["api"]
+    environment:
+      <<: [*app-env, *qdrant-env, *embedding-env]
+      NEXUS_API_HOST: 0.0.0.0
+      NEXUS_API_PORT: "8000"
+      # Read-only key ONLY: request handling never holds the admin key (ADR-0022).
+      NEXUS_QDRANT_API_KEY: ${QDRANT_READ_ONLY_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: read_only
+      # Believe X-Forwarded-For / X-Forwarded-Proto from `web` only. Without this every user
+      # would share one address, and so one login rate limit and one audit-log IP.
+      FORWARDED_ALLOW_IPS: ${NEXUS_EDGE_WEB_IP:-172.31.250.2}
+    volumes:
+      - embedding_models:/models:ro
+      - *internal-ca
+    # No host port: reachable only through `web`.
+    networks: [default, qdrant_net, edge_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
+    # Liveness only. Readiness is /readyz (database, Redis, broker, Qdrant), which `web` also
+    # proxies for the app's status banner: see docs/deployment.md, "Health and readiness".
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    stop_grace_period: 30s
+    mem_limit: 512m
+
+  worker:
+    <<: *backend
+    # agents: consumed by the agent-worker (Phase 5), which may embed.
+    command: ["worker", "--concurrency=${NEXUS_WORKER_CONCURRENCY:-4}", "--queues=default,evals"]
+    environment:
+      <<: [*app-env, *qdrant-env]
+      # Admin key: the worker owns every Qdrant mutation (ADR-0022).
+      NEXUS_QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: admin
+    volumes:
+      - *internal-ca
+    networks: [default, qdrant_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    # Warm shutdown: finish (or re-queue, via acks_late) in-flight tasks.
+    stop_grace_period: 60s
+    mem_limit: 1g
+
+  ingest-worker:
+    <<: *backend
+    command: ["worker", "--queues=ingest,ingest_bulk", "--pool=threads", "--concurrency=1"]
+    environment:
+      <<: [*app-env, *qdrant-env, *embedding-env]
+      # Admin key: ingestion writes vectors (ADR-0022).
+      NEXUS_QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: admin
+    volumes:
+      - embedding_models:/models:ro
+      - *internal-ca
+    networks: [default, qdrant_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 60s
+    mem_limit: 768m
+
+  agent-worker: &agent-worker
+    <<: *backend
+    # Phase 5 (ADR-0044): the only consumer of the agents queue (new runs, evaluations); embeds
+    # queries (one process, one run at a time, one model instance). Needs a models file and a
+    # local model server added by the operator, like the api; without them runs fail with
+    # agent_model_unavailable.
+    command: ["worker", "--queues=agents", "--pool=threads", "--concurrency=1"]
+    environment:
+      <<: [*app-env, *qdrant-env, *embedding-env]
+      NEXUS_QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: admin
+    volumes:
+      - embedding_models:/models:ro
+      - *internal-ca
+    networks: [default, qdrant_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      qdrant: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 60s
+    mem_limit: 768m
+
+  agent-resume-worker:
+    <<: *agent-worker
+    # Milestone 2.1: the same runtime, reserved for approval resumes (agents_priority, nothing
+    # else), so a resume never waits behind new runs or evaluations. Give it the same models
+    # file, model server and MCP servers file as the agent-worker.
+    command: ["worker", "--queues=agents_priority", "--pool=threads", "--concurrency=1"]
+
+  embedding-model-pull:
+    <<: *backend
+    # One-off job, never started by `up`: downloads the pinned embedding model into the cache
+    # volume and verifies every file (needs network). Run it once before the first ingestion:
+    #   docker compose -f deploy/compose/docker-compose.prod.yml ... --profile models \
+    #     run --rm embedding-model-pull
+    profiles: [models]
+    command: ["embedding-model", "pull", "--cache-dir", "/models/fastembed"]
+    environment:
+      HOME: /tmp
+      HF_HOME: /tmp/huggingface
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HUB_DISABLE_XET: "1"
+    volumes:
+      - embedding_models:/models
+    networks: [default]
+    restart: "no"
+    mem_limit: 1g
+
+  retention-worker:
+    <<: *backend
+    # Milestone 4.1: the only consumer of the retention queue (sweeps published by beat, one
+    # purge per due document) and the only process with the purge role's credentials
+    # (nexus_purge: EXECUTE on the purge functions of migration 0028, no table privileges).
+    # Needs the admin Qdrant key (it deletes a purged document's points) and object storage.
+    command: ["worker", "--queues=retention", "--pool=solo", "--concurrency=1"]
+    environment:
+      <<: [*app-env, *qdrant-env]
+      NEXUS_QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+      NEXUS_QDRANT_ACCESS: admin
+      NEXUS_PURGE_DATABASE_URL: postgresql+asyncpg://nexus_purge:${NEXUS_DB_PURGE_PASSWORD:?set NEXUS_DB_PURGE_PASSWORD (retention, Milestone 4.1)}@postgres:5432/nexus
+      # The deletion ledger (final follow-up): a SEPARATE S3-compatible service, its own
+      # endpoint, bucket and credentials, in another failure domain than the document storage
+      # (another provider, account or region; never this stack's SeaweedFS). Required, no
+      # defaults; the worker also refuses at startup (NEXUS_ENV=production) an endpoint equal to
+      # the document storage's, the document bucket or the document credentials.
+      NEXUS_RETENTION_LEDGER_ENDPOINT_URL: ${NEXUS_RETENTION_LEDGER_ENDPOINT_URL:?set NEXUS_RETENTION_LEDGER_ENDPOINT_URL (independent deletion-ledger store, https)}
+      NEXUS_RETENTION_LEDGER_REGION: ${NEXUS_RETENTION_LEDGER_REGION:-}
+      NEXUS_RETENTION_LEDGER_BUCKET: ${NEXUS_RETENTION_LEDGER_BUCKET:?set NEXUS_RETENTION_LEDGER_BUCKET}
+      NEXUS_RETENTION_LEDGER_ACCESS_KEY_ID: ${NEXUS_RETENTION_LEDGER_ACCESS_KEY_ID:?set NEXUS_RETENTION_LEDGER_ACCESS_KEY_ID}
+      NEXUS_RETENTION_LEDGER_SECRET_ACCESS_KEY: ${NEXUS_RETENTION_LEDGER_SECRET_ACCESS_KEY:?set NEXUS_RETENTION_LEDGER_SECRET_ACCESS_KEY}
+    volumes:
+      - *internal-ca
+    networks: [default, qdrant_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A nexus.worker inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    # A purge holds one short transaction; warm shutdown lets it finish (or roll back).
+    stop_grace_period: 60s
+    mem_limit: 512m
+
+  beat:
+    <<: *backend
+    # Singleton scheduler: run exactly one. Schedule state goes to tmpfs.
+    # Milestone 4.1: publishes the retention sweep every NEXUS_RETENTION_SWEEP_INTERVAL_SECONDS
+    # (default 3600; 0 turns the schedule off).
+    command: ["beat", "--schedule=/tmp/celerybeat-schedule"]
+    environment:
+      <<: *app-env
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    mem_limit: 256m
+
+networks:
+  default:
+  # internal: no route out of the network and no host port publishing (ADR-0022).
+  qdrant_net:
+    internal: true
+  # `web` and the api only. A fixed subnet, so the api can name the one proxy it trusts
+  # (FORWARDED_ALLOW_IPS). Change both variables together if the range is taken on your host.
+  edge_net:
+    ipam:
+      config:
+        - subnet: ${NEXUS_EDGE_SUBNET:-172.31.250.0/29}
+
+# Persistent data. Back up pgdata (source of truth), seaweedfs (uploaded files) and
+# qdrant_storage (vectors; can be rebuilt by re-indexing). docs/deployment.md, "Backup".
+volumes:
+  pgdata:
+  rabbitmq:
+  seaweedfs:
+  qdrant_storage:
+  qdrant_snapshots:
+  embedding_models:

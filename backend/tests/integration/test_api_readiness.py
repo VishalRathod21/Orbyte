@@ -59,14 +59,24 @@ def test_app_role_credentials_used_at_runtime(
     migrated_postgres: PostgresInfo, s3: S3Info, redis_url: str, rabbitmq_url: str
 ) -> None:
     """The runtime container must connect as nexus_app (never as the owner)."""
+    import uuid
+
     from sqlalchemy import text
+
+    from nexus.core.tenancy import ActorType, SystemPurpose, TenantContext
 
     app = create_app(_settings(migrated_postgres, s3, redis_url, rabbitmq_url))
     with TestClient(app) as client:
         container = client.app.state.container  # type: ignore[attr-defined]
 
         async def whoami() -> str:
-            async with container.engine.connect() as conn:
-                return str((await conn.execute(text("SELECT current_user"))).scalar())
+            # Application access goes through the tenancy gateway (raw engine use is blocked).
+            ctx = TenantContext(
+                tenant_id=uuid.uuid4(),
+                actor_type=ActorType.SYSTEM,
+                purpose=SystemPurpose.AUTH_REFRESH,
+            )
+            async with container.db.scoped(ctx) as session:
+                return str((await session.execute(text("SELECT current_user"))).scalar())
 
         assert client.portal.call(whoami) == "nexus_app"  # type: ignore[union-attr]

@@ -11,6 +11,10 @@ Design:
 - ``run`` refuses to execute inside an already-running loop (that would deadlock).
 - Per-loop async shutdown callbacks (e.g. ``engine.dispose``) run when the runner is closed, then
   async generators and the default executor are shut down cleanly.
+- ``threads`` pool (the ingest-worker, G2.3): task threads never run ``close`` themselves, so
+  ``close_finished_threads`` closes, from the shutdown handler, the loops of task threads that have
+  already exited. A finished thread's loop cannot be running, so closing it is safe; a live thread's
+  loop is never touched.
 """
 
 from __future__ import annotations
@@ -28,10 +32,11 @@ type ShutdownCallback = Callable[[], Awaitable[None]]
 
 
 class _LoopState:
-    __slots__ = ("callbacks", "loop", "pid")
+    __slots__ = ("callbacks", "loop", "pid", "thread")
 
     def __init__(self) -> None:
         self.pid = os.getpid()
+        self.thread = threading.current_thread()
         self.loop = asyncio.new_event_loop()
         self.callbacks: list[ShutdownCallback] = []
 
@@ -39,6 +44,8 @@ class _LoopState:
 class AsyncRunner:
     def __init__(self) -> None:
         self._local = threading.local()
+        self._states: list[_LoopState] = []  # every loop created in this process, for shutdown
+        self._states_lock = threading.Lock()
 
     def _state(self) -> _LoopState:
         state: _LoopState | None = getattr(self._local, "state", None)
@@ -46,6 +53,11 @@ class AsyncRunner:
             # New thread, freshly forked child (inherited state is unusable), or closed loop.
             state = _LoopState()
             self._local.state = state
+            with self._states_lock:
+                pid = os.getpid()
+                self._states = [
+                    s for s in self._states if s.pid == pid and not s.loop.is_closed()
+                ] + [state]
         return state
 
     @property
@@ -77,6 +89,33 @@ class AsyncRunner:
         state: _LoopState | None = getattr(self._local, "state", None)
         if state is None or state.pid != os.getpid() or state.loop.is_closed():
             return
+        try:
+            self._close_state(state)
+        finally:
+            asyncio.set_event_loop(None)
+            self._local.state = None
+
+    def close_finished_threads(self) -> int:
+        """Close the loops of this process's threads that have exited (``threads`` pool shutdown).
+
+        Returns how many loops were closed. Loops of live threads, and running loops, are skipped.
+        """
+        pid = os.getpid()
+        with self._states_lock:
+            finished = [
+                s
+                for s in self._states
+                if s.pid == pid
+                and not s.thread.is_alive()
+                and not s.loop.is_closed()
+                and not s.loop.is_running()
+            ]
+        for state in finished:
+            self._close_state(state)
+        return len(finished)
+
+    @staticmethod
+    def _close_state(state: _LoopState) -> None:
         loop = state.loop
         try:
             for callback in reversed(state.callbacks):
@@ -89,8 +128,6 @@ class AsyncRunner:
         finally:
             state.callbacks.clear()
             loop.close()
-            asyncio.set_event_loop(None)
-            self._local.state = None
 
 
 # Process-wide default runner used by Celery tasks.

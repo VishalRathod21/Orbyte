@@ -7,7 +7,13 @@
 : "${NEXUS_DB_OWNER_PASSWORD:?NEXUS_DB_OWNER_PASSWORD must be set}"
 : "${NEXUS_DB_APP_PASSWORD:?NEXUS_DB_APP_PASSWORD must be set}"
 
-PGOPTIONS="-c nexus.owner_password=${NEXUS_DB_OWNER_PASSWORD} -c nexus.app_password=${NEXUS_DB_APP_PASSWORD}" \
+# Milestone 4.1: the retention worker's role password, when provided (optional).
+PURGE_OPTION=""
+if [ -n "${NEXUS_DB_PURGE_PASSWORD:-}" ]; then
+    PURGE_OPTION="-c nexus.purge_password=${NEXUS_DB_PURGE_PASSWORD}"
+fi
+
+PGOPTIONS="-c nexus.owner_password=${NEXUS_DB_OWNER_PASSWORD} -c nexus.app_password=${NEXUS_DB_APP_PASSWORD} ${PURGE_OPTION}" \
     psql -v ON_ERROR_STOP=1 \
         --username "${POSTGRES_USER:-postgres}" \
         --dbname "${POSTGRES_DB:-nexus}" \

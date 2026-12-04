@@ -1,6 +1,7 @@
 # ADR-0003: pgvector in PostgreSQL instead of a dedicated vector database
 
-- **Status:** Accepted (used from M3; extension provisioned in M0)
+- **Status:** Superseded in part by ADR-0022 (Qdrant is the vector store; the pgvector
+  extension stays provisioned and migrations are unchanged)
 - **Date:** 2026-11-21
 
 ## Context

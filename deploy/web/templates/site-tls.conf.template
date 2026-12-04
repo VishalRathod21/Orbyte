@@ -1,0 +1,46 @@
+# NEXUS_WEB_TLS_MODE=terminate: this server holds the certificate. Rendered by entrypoint.sh.
+
+# Requests for any other host name: refuse the TLS handshake, answer 421 on plain HTTP.
+# The container's own health check (by IP address, plain HTTP) lands here.
+server {
+    listen 8080 default_server;
+    listen 8443 ssl default_server;
+    server_name _;
+    ssl_reject_handshake on;
+
+    location = /_web/healthz {
+        access_log off;
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        return 200 '{"status":"ok","service":"web"}';
+    }
+    location / {
+        return 421;
+    }
+}
+
+# Plain HTTP for the site's name: redirect to HTTPS, keeping method and path.
+server {
+    listen 8080;
+    server_name ${NEXUS_WEB_SERVER_NAME};
+    location / {
+        return 308 https://${NEXUS_WEB_SERVER_NAME}${NEXUS_WEB_REDIRECT_PORT}$request_uri;
+    }
+}
+
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name ${NEXUS_WEB_SERVER_NAME};
+
+    ssl_certificate ${NEXUS_WEB_TLS_CERT};
+    ssl_certificate_key ${NEXUS_WEB_TLS_KEY};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:nexus_tls:5m;
+    ssl_session_timeout 1h;
+    ssl_session_tickets off;
+
+    root /usr/share/nginx/html;
+    include /tmp/nexus-web/inc/locations.inc;
+}

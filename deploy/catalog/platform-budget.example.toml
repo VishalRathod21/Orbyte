@@ -1,0 +1,13 @@
+# Nexus platform budget: EXAMPLE ONLY. The platform-wide daily and monthly spending ceilings that
+# every model call is admitted against (ADR-0020). Both are mandatory.
+#
+#   nexus platform-budget validate <file>      # offline check
+#   nexus platform-budget load <file>          # migration credentials; adds an inactive version
+#   nexus platform-budget activate <version>   # switches the limits; also the rollback path
+#
+# Units: integer nano-USD (1 USD = 1,000,000,000). daily_limit_units <= monthly_limit_units.
+# Version ids are immutable and must be new; ids starting with "example" are refused by `load`.
+
+version_id = "example-0"
+daily_limit_units = 50_000_000_000      # placeholder: $50 per UTC day
+monthly_limit_units = 1_000_000_000_000 # placeholder: $1,000 per UTC month

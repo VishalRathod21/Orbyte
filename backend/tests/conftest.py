@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 import pytest
 
 from nexus.core.config import Settings
+from nexus.core.security.keys import generate_ed25519_keypair
+
+# Signing material is generated per test session: no key or secret is ever committed.
+TEST_JWT_KEYPAIR = generate_ed25519_keypair(kid="test-k1")
+TEST_CSRF_SECRET = secrets.token_urlsafe(48)
 
 # Dummy, clearly-fake values for unit tests. No real secrets anywhere in the repository.
 BASE_TEST_ENV: dict[str, Any] = {
@@ -18,6 +24,9 @@ BASE_TEST_ENV: dict[str, Any] = {
     "s3_endpoint_url": "http://localhost:1",
     "s3_access_key_id": "test-access",
     "s3_secret_access_key": "test-secret",
+    "csrf_secret": TEST_CSRF_SECRET,
+    "jwt_signing_key": TEST_JWT_KEYPAIR.private_key_b64,
+    "jwt_key_id": TEST_JWT_KEYPAIR.kid,
 }
 
 

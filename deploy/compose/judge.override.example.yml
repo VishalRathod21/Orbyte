@@ -1,0 +1,30 @@
+# Shadow judge (G3.5 follow-up, ADR-0040): OPTIONAL, off by default. Example only.
+#
+# Lets the general worker call the LOCAL answer model after each upload and record a counts-only
+# verdict. Shadow mode: a verdict never changes a document, its trust level or an answer.
+#
+# Needs deploy/compose/ollama.override.yml (the local model server) and a models file with a
+# local, standard-tier alias (deploy/llm/models.example.toml: `local`). Use together:
+#
+#   NEXUS_LLM_MODELS_FILE_HOST=/abs/path/models.toml NEXUS_JUDGE_MODEL_ALIAS=local \
+#   docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/ollama.override.yml \
+#     -f deploy/compose/judge.override.example.yml --env-file .env --profile infra --profile app up -d
+#
+# An external or quality-tier alias is refused at the first call (logged as
+# document_judge_route_refused); nothing is sent anywhere.
+services:
+  # Publishes the judge task when a document becomes ready.
+  ingest-worker:
+    environment:
+      NEXUS_JUDGE_MODEL_ALIAS: ${NEXUS_JUDGE_MODEL_ALIAS:?a local, standard-tier alias from the models file}
+
+  # Runs the judge task (default queue) and is the only worker that reaches the model server.
+  worker:
+    networks: [default, llm_net]
+    environment:
+      NEXUS_JUDGE_MODEL_ALIAS: ${NEXUS_JUDGE_MODEL_ALIAS:?a local, standard-tier alias from the models file}
+      NEXUS_JUDGE_TIMEOUT_SECONDS: ${NEXUS_JUDGE_TIMEOUT_SECONDS:-300}
+      NEXUS_LLM_MODELS_FILE: /run/nexus/models.toml
+      NEXUS_LLM_OLLAMA_URL: http://ollama:11434
+    volumes:
+      - ${NEXUS_LLM_MODELS_FILE_HOST:?absolute path of the models file on the host}:/run/nexus/models.toml:ro

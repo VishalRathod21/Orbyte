@@ -58,6 +58,9 @@ class InMemoryObjectStorage:
         validate_key(key)
         self._objects.pop(key, None)
 
+    async def list_keys(self, prefix: str) -> list[str]:
+        return sorted(k for k in self._objects if k.startswith(prefix))
+
     async def presigned_get_url(self, key: str, *, expires_in: int | None = None) -> str:
         validate_key(key)
         return f"memory://{self.bucket}/{key}?op=get&expires={expires_in or 900}"

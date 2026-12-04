@@ -1,0 +1,35 @@
+# Optional override: generated answers from POST /v1/rag/query in the api container (G2.4,
+# ADR-0027). Without it the api still serves /v1/rag/query in retrieval mode (excerpts and
+# citations, answer.status = not_generated, reason = no_model_configured).
+#
+#   NEXUS_LLM_MODELS_FILE_HOST=/abs/path/models.toml NEXUS_RAG_MODEL_ALIAS=<alias> \
+#   docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/rag.override.example.yml \
+#     --env-file .env --profile app up -d
+#
+# The models file maps aliases to providers (deploy/llm/models.example.toml). This example passes
+# no provider key, so only local routes work (the `fake` provider, for demos and tests; refused in
+# staging/production). An external route (groq, gemini) also needs its key, for example
+#   NEXUS_LLM_GROQ_API_KEY: ${NEXUS_LLM_GROQ_API_KEY:?}
+# under api.environment in your own override, AND the workspace's opt-in
+# (`external_inference_enabled`); without the opt-in nothing is sent to the provider.
+services:
+  api:
+    environment:
+      NEXUS_LLM_MODELS_FILE: /run/nexus/models.toml
+      NEXUS_RAG_MODEL_ALIAS: ${NEXUS_RAG_MODEL_ALIAS:?set the alias used for answers}
+    volumes:
+      - ${NEXUS_LLM_MODELS_FILE_HOST:?absolute path of the models file on the host}:/run/nexus/models.toml:ro
+
+  # Phase 5 (ADR-0044): agent runs use the same models file; the answer alias is their default
+  # model. Only local, standard-tier routes work for agents (no provider key is passed here).
+  agent-worker:
+    environment: &agent-models-env
+      NEXUS_LLM_MODELS_FILE: /run/nexus/models.toml
+      NEXUS_RAG_MODEL_ALIAS: ${NEXUS_RAG_MODEL_ALIAS:?set the alias used for answers}
+    volumes: &agent-models-volumes
+      - ${NEXUS_LLM_MODELS_FILE_HOST:?absolute path of the models file on the host}:/run/nexus/models.toml:ro
+
+  # Milestone 2.1: approval resumes continue runs on their own worker, with the same models.
+  agent-resume-worker:
+    environment: *agent-models-env
+    volumes: *agent-models-volumes

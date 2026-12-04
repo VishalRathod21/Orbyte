@@ -9,6 +9,8 @@ import uuid
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from nexus.core.logging import bind_context, clear_context, get_logger
+from nexus.core.metrics import HTTP_DURATION, HTTP_REQUESTS
+from nexus.core.tracing import TRACE_HEADER, new_trace_id, trace_id_from, traceparent
 
 REQUEST_ID_HEADER = "x-request-id"
 _VALID_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
@@ -27,9 +29,15 @@ class RequestContextMiddleware:
             await self.app(scope, receive, send)
             return
 
-        incoming = dict(scope["headers"]).get(REQUEST_ID_HEADER.encode(), b"").decode("latin-1")
+        raw_headers = dict(scope["headers"])
+        incoming = raw_headers.get(REQUEST_ID_HEADER.encode(), b"").decode("latin-1")
         # Accept a client-supplied id only if it's well-formed (prevents log injection).
         request_id = incoming if _VALID_REQUEST_ID.match(incoming) else uuid.uuid4().hex
+        # Phase 4 (ADR-0043): W3C trace id, the caller's when valid, else new.
+        trace_id = (
+            trace_id_from(raw_headers.get(TRACE_HEADER.encode(), b"").decode("latin-1"))
+            or new_trace_id()
+        )
         status_code = 500
         start = time.perf_counter()
 
@@ -39,15 +47,24 @@ class RequestContextMiddleware:
                 status_code = message["status"]
                 headers = list(message.get("headers", []))
                 headers.append((REQUEST_ID_HEADER.encode(), request_id.encode()))
+                headers.append((TRACE_HEADER.encode(), traceparent(trace_id).encode()))
                 message["headers"] = headers
             await send(message)
 
         clear_context()
-        bind_context(request_id=request_id)
+        bind_context(request_id=request_id, trace_id=trace_id)
+        scope.setdefault("state", {})["request_id"] = request_id  # request.state.request_id
         try:
             await self.app(scope, receive, send_wrapper)
         finally:
             path = scope.get("path", "")
+            elapsed = time.perf_counter() - start
+            # Route *template* ("/v1/documents/{document_id}"), never the raw path: ids stay out of
+            # metric labels. Unmatched paths share one label.
+            route = getattr(scope.get("route"), "path", None) or "unmatched"
+            method = str(scope.get("method", ""))
+            HTTP_REQUESTS.inc(method=method, route=route, status=f"{status_code // 100}xx")
+            HTTP_DURATION.observe(elapsed, method=method, route=route)
             if path not in _QUIET_PATHS or status_code >= 400:
                 log.info(
                     "http_request",
