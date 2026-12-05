@@ -401,15 +401,21 @@ describe("Members and invitations", () => {
       { email: "ada@example.test", full_name: "Ada Lovelace" },
       "member",
     );
+    // Members and roles are separate requests, and the table is shown as soon as the members
+    // arrive: until the roles arrive too, no row has a control. Roles answer last here, the
+    // order that made this test fail in CI, so the test must wait for the controls.
+    w.server.slowPaths = { "/v1/roles": 60 };
     const { user } = renderApp("/w/acme/settings/members", w);
     const table = await screen.findByRole("table");
     expect(within(table).getByText("Test User")).toBeInTheDocument();
     expect(within(table).getByText("(you)")).toBeInTheDocument();
+    // Wait for the control that depends on the roles first: the checks for absent controls
+    // below mean nothing while no control has been rendered at all.
+    const select = await within(table).findByLabelText("Role of Ada Lovelace");
     // No control for yourself or for someone above your rank.
     expect(within(table).queryByLabelText("Role of Test User")).toBeNull();
     expect(within(table).queryByLabelText("Role of The Owner")).toBeNull();
     expect(within(table).queryByRole("button", { name: "Remove The Owner" })).toBeNull();
-    const select = within(table).getByLabelText("Role of Ada Lovelace");
     expect(
       within(select)
         .getAllByRole("option")

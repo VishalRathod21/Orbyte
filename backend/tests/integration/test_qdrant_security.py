@@ -9,8 +9,11 @@ The raw client is used here on purpose (tests are outside the nexus.core.vectors
 
 from __future__ import annotations
 
+import asyncio
 import importlib.metadata
 import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -210,6 +213,28 @@ async def test_i5_check_not_ready_with_wrong_key(qdrant: QdrantServer) -> None:
     assert wrong not in str(report)
 
 
+@asynccontextmanager
+async def _silent_server() -> AsyncIterator[tuple[str, list[asyncio.StreamWriter]]]:
+    """A local endpoint that accepts connections and never answers: (its URL, its connections)."""
+    connections: list[asyncio.StreamWriter] = []
+
+    async def hold(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        connections.append(writer)
+        try:
+            await reader.read()  # takes the request and stays silent until the peer hangs up
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(hold, "127.0.0.1", 0)
+    try:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", connections
+    finally:
+        server.close()
+        for writer in connections:
+            writer.close()
+        await server.wait_closed()
+
+
 async def test_i5_check_not_ready_when_unreachable_or_slow() -> None:
     key = "unreachable-key-" + secrets.token_hex(8)
     settings = build_settings(
@@ -218,13 +243,26 @@ async def test_i5_check_not_ready_when_unreachable_or_slow() -> None:
     client = create_qdrant_client(settings)
     try:
         refused = await run_checks([QdrantCheck(client)], timeout_seconds=10)
-        timed_out = await run_checks([QdrantCheck(client)], timeout_seconds=0.001)
     finally:
         await client.close()
     assert not refused.ready
     assert key not in str(refused)
+
+    # Slow: the server takes the connection and never answers, so only the readiness timeout
+    # can end the check. (A closed port does not do: Linux refuses the connection in well
+    # under a millisecond, before even a 1 ms timeout, and the check then reports the refusal.)
+    async with _silent_server() as (url, connections):
+        slow = create_qdrant_client(
+            build_settings(qdrant_url=url, qdrant_api_key=key, qdrant_access="read_only")
+        )
+        try:
+            timed_out = await run_checks([QdrantCheck(slow)], timeout_seconds=0.5)
+        finally:
+            await slow.close()
+        assert connections, "the check never reached the silent server"
     assert not timed_out.ready
     assert "timed out" in (timed_out.checks[0].error or "")
+    assert key not in str(timed_out)
 
 
 async def test_i5_container_check_against_real_server(qdrant: QdrantServer) -> None:
