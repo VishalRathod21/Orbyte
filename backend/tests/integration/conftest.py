@@ -291,6 +291,12 @@ def s3() -> Iterator[S3Info]:
     }
     with tempfile.TemporaryDirectory() as cfg_dir:
         (Path(cfg_dir) / "s3.json").write_text(json.dumps(_s3_identities(bucket, creds)))
+        # The SeaweedFS image drops to uid 1000 and must read this file through the bind mount.
+        # TemporaryDirectory is 0700 for the user running the tests, so on Linux (the CI runner is
+        # uid 1001) the server exits with "permission denied" and never becomes healthy. Docker
+        # Desktop ignores these modes, which hid it locally. Only throw-away test credentials.
+        os.chmod(cfg_dir, 0o755)  # noqa: S103 - test-only directory read by the container user
+        os.chmod(Path(cfg_dir) / "s3.json", 0o644)
         container = (
             DockerContainer(SEAWEEDFS_IMAGE)
             .with_command(
