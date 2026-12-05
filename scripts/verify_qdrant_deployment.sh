@@ -126,8 +126,16 @@ sys.exit('egress possible from $NET')
 ok "CI6 no egress from the qdrant container or from $NET (qdrant reachable inside it)"
 
 # ---------------------------------------------------------------- CI7: no host port
+# Decide on what `port` prints, not on its exit status: for an unpublished port older Compose
+# releases exit non-zero with no output, newer ones exit 0 and print ":0" (the GitHub runner's
+# release failed this check although the Compose file publishes nothing). A real binding prints
+# an address with a non-zero port. The container's actual bindings are checked right below.
 for port in 6333 6334; do
-  if dc port qdrant "$port" >/dev/null 2>&1; then fail "CI7 qdrant port $port is published"; fi
+  bound="$(dc port qdrant "$port" 2>/dev/null || true)"
+  case "$bound" in
+    "" | *:0) ;;
+    *) fail "CI7 qdrant port $port is published at $bound" ;;
+  esac
 done
 CID="$(dc ps -q qdrant)"
 [ "$(docker inspect -f '{{json .NetworkSettings.Ports}}' "$CID" | python3 -c \

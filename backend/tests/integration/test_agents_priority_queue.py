@@ -125,10 +125,19 @@ def _send(app: Celery, queue: str, tag: str, seconds: float) -> None:
 
 
 def _worker(app: Celery, queue: str, name: str) -> Any:
+    # use_eventloop=False: Celery's event loop is one per PROCESS (kombu's get_event_loop), and on
+    # Linux every worker uses it. Production runs one worker per process; this fixture runs three
+    # in one, so they would share a loop and read each other's sockets. A worker being stopped
+    # then waits forever for a basic.cancel-ok that another worker's thread consumed, its stop
+    # times out, Celery leaves its process-wide terminate flag set, and the next start_worker
+    # blocks in ensure_started (it has no timeout): the whole run hung at this file on CI.
+    # Without the shared loop each worker reads only its own connection. Celery already does
+    # this on Windows, which is why the hang never appeared there. Consumers, acknowledgement
+    # and prefetch are unchanged.
     return start_worker(
         app, pool="threads", concurrency=1, queues=[queue],
         hostname=f"{name}-{secrets.token_hex(3)}@test", perform_ping_check=False,
-        shutdown_timeout=30,
+        shutdown_timeout=30, use_eventloop=False,
     )  # fmt: skip
 
 
