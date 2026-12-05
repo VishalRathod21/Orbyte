@@ -42,6 +42,10 @@ LABEL org.opencontainers.image.title="nexus-web" \
       ai.nexus.web.build-mode="${BUILD_MODE}"
 
 USER root
+# Alpine security updates. The pinned nginx image lags behind Alpine's fixes: on 2026-12-05 it
+# shipped busybox and OpenSSL (libcrypto3, libssl3) with HIGH findings that already had fixed
+# packages, which fails the Trivy gate in CI. Upgrades installed packages only; no index is kept.
+RUN apk upgrade --no-cache
 # Drop the image's sample site and its entrypoint hooks: entrypoint.sh below is the only startup
 # logic, so nothing is rendered or tuned behind its back.
 RUN rm -rf /usr/share/nginx/html/* /etc/nginx/conf.d /docker-entrypoint.d /docker-entrypoint.sh

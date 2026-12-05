@@ -367,6 +367,11 @@ describe("UploadManager", () => {
     });
   });
 
+  // A test may end with a transfer still in flight (the duplicate-file test does). Without this
+  // its late onUploaded lands in a later test's `uploaded` array, because the callback closes over
+  // the variable that beforeEach reassigns. Aborting is what the product does on unmount.
+  afterEach(() => manager.abortAll());
+
   it("rejects invalid files without sending them and uploads the valid ones", async () => {
     manager.add([file("ok.md"), file("scan.pdf"), file("empty.txt", 0)]);
     const items = await settled(done);
