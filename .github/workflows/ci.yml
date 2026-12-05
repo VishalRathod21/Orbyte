@@ -121,9 +121,10 @@ jobs:
       - name: Build backend image
         run: docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile app build api
       - name: Vulnerability scan (Trivy)
-        # v0.28.0, pinned by commit. The action's tags were republished with a "v" prefix and the
-        # bare "0.28.0" tag no longer exists; a commit pin cannot move or disappear.
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2
+        # v0.36.0, pinned by commit. Releases up to v0.28.0 call aquasecurity/setup-trivy by a tag
+        # that no longer exists ("unable to find version v0.2.1"); v0.36.0 pins its own
+        # dependencies by commit, so nothing it needs can move or disappear.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: nexus-backend:dev
           severity: CRITICAL,HIGH
@@ -219,9 +220,10 @@ jobs:
       - name: Build web image
         run: docker build -f deploy/docker/web.Dockerfile --build-context webconf=deploy/web -t nexus-web:ci frontend
       - name: Vulnerability scan (Trivy)
-        # v0.28.0, pinned by commit. The action's tags were republished with a "v" prefix and the
-        # bare "0.28.0" tag no longer exists; a commit pin cannot move or disappear.
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2
+        # v0.36.0, pinned by commit. Releases up to v0.28.0 call aquasecurity/setup-trivy by a tag
+        # that no longer exists ("unable to find version v0.2.1"); v0.36.0 pins its own
+        # dependencies by commit, so nothing it needs can move or disappear.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: nexus-web:ci
           severity: CRITICAL,HIGH
