@@ -94,7 +94,10 @@ jobs:
         working-directory: backend
         # Stop after 10 failures: a broken shared fixture otherwise fails every later test one by
         # one until the job limit kills pytest before it prints a single traceback.
-        run: uv run pytest tests/integration -m integration --maxfail=10
+        # -v names each test as it starts, so a hang shows which test it is; faulthandler_timeout
+        # (built into pytest) dumps every thread's stack when one test runs longer than five
+        # minutes. Neither changes which tests run or what passes.
+        run: uv run pytest tests/integration -m integration --maxfail=10 -v -o faulthandler_timeout=300
 
   image:
     name: Build image, scan, compose smoke test
