@@ -92,7 +92,9 @@ jobs:
           wait
       - name: pytest (integration)
         working-directory: backend
-        run: uv run pytest tests/integration -m integration
+        # Stop after 10 failures: a broken shared fixture otherwise fails every later test one by
+        # one until the job limit kills pytest before it prints a single traceback.
+        run: uv run pytest tests/integration -m integration --maxfail=10
 
   image:
     name: Build image, scan, compose smoke test
