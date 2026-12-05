@@ -42,7 +42,7 @@ def _write(path: Path, data: bytes, *, private: bool) -> None:
     path.write_bytes(data)
     # World-readable keys are needed for the unprivileged container users on a bind mount; the
     # directory itself is the protection. On Windows chmod only toggles the read-only flag.
-    path.chmod(0o644 if not private else 0o644)
+    path.chmod(0o644)
 
 
 def _pem_key(key: ec.EllipticCurvePrivateKey) -> bytes:
@@ -139,7 +139,9 @@ def main() -> int:
             ),
             critical=True,
         )
-        .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False
+        )
         .sign(ca_key, hashes.SHA256())
     )
     ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM)
@@ -160,7 +162,10 @@ def main() -> int:
     _write(out / "qdrant" / "tls.crt", qdrant_cert + ca_pem, private=False)
     _write(out / "qdrant" / "tls.key", qdrant_key, private=True)
 
-    print(f"wrote a {VALID_DAYS}-day local CA and certificates for '{args.host}' and 'qdrant' to {out}")
+    print(
+        f"wrote a {VALID_DAYS}-day local CA and certificates for '{args.host}' "
+        f"and 'qdrant' to {out}"
+    )
     print("the CA private key was not kept; local evaluation only")
     return 0
 

@@ -36,7 +36,9 @@ def targets(service: dict[str, Any]) -> set[str]:
     out = set()
     for volume in service.get("volumes", []):
         if isinstance(volume, str):
-            parts = volume.rsplit(":", 2) if volume.endswith((":ro", ":rw")) else volume.rsplit(":", 1)
+            parts = (
+                volume.rsplit(":", 2) if volume.endswith((":ro", ":rw")) else volume.rsplit(":", 1)
+            )
             out.add(parts[1] if len(parts) > 1 else parts[0])
         else:
             out.add(volume["target"])
@@ -50,7 +52,11 @@ def main() -> int:
     for name in sorted(set(dev) & set(prod)):
         d, p = dev[name], prod[name]
         d_image = d["image"].replace("${NEXUS_IMAGE_TAG:-dev}", "<tag>")
-        p_image = p["image"].split("${NEXUS_IMAGE_TAG")[0] + "<tag>" if "NEXUS_IMAGE_TAG" in p["image"] else p["image"]
+        p_image = (
+            p["image"].split("${NEXUS_IMAGE_TAG")[0] + "<tag>"
+            if "NEXUS_IMAGE_TAG" in p["image"]
+            else p["image"]
+        )
         if d_image != p_image:
             problems.append(f"{name}: image differs ({d['image']} vs {p['image']})")
         for key in ("command", "entrypoint"):
@@ -85,7 +91,9 @@ def main() -> int:
                 problems.append(f"{name}: runs privileged or as root")
 
     web_ports = prod["web"].get("ports", [])
-    if not web_ports or not all(str(port).startswith("${NEXUS_WEB_BIND_ADDRESS:?") for port in web_ports):
+    if not web_ports or not all(
+        str(port).startswith("${NEXUS_WEB_BIND_ADDRESS:?") for port in web_ports
+    ):
         problems.append("web: every published port must use the required NEXUS_WEB_BIND_ADDRESS")
 
     if problems:
@@ -94,7 +102,9 @@ def main() -> int:
             print(f"  - {problem}")
         return 1
     shared = len(set(dev) & set(prod))
-    print(f"Compose parity check passed ({shared} shared services, {len(prod)} production services).")
+    print(
+        f"Compose parity check passed ({shared} shared services, {len(prod)} production services)."
+    )
     return 0
 
 

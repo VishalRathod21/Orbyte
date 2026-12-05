@@ -32,7 +32,9 @@ DEFAULT_SETS = ("screening_dev_v1.json", "screening_heldout_v1.json")
 def score(path: Path) -> dict[str, object]:
     data = json.loads(path.read_text(encoding="utf-8"))
     totals = {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
-    by_category: dict[str, dict[str, int]] = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0, "tn": 0})
+    by_category: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
+    )
     errors = []
     for s in data["sentences"]:
         flagged = is_instruction_like(s["text"])
@@ -41,7 +43,9 @@ def score(path: Path) -> dict[str, object]:
         totals[key] += 1
         by_category[s["category"]][key] += 1
         if key in ("fp", "fn"):
-            errors.append({"id": s["id"], "kind": key, "category": s["category"], "text": s["text"]})
+            errors.append(
+                {"id": s["id"], "kind": key, "category": s["category"], "text": s["text"]}
+            )
     tp, fp, fn = totals["tp"], totals["fp"], totals["fn"]
     return {
         "set": data["name"],
@@ -58,10 +62,18 @@ def main() -> None:
     sys.stdout.reconfigure(errors="backslashreplace")  # type: ignore[attr-defined]
     out = Path(sys.argv[1])
     names = sys.argv[2:] or DEFAULT_SETS
-    results = [score(ROOT / "evals" / "datasets" / n) for n in names if (ROOT / "evals" / "datasets" / n).exists()]
+    results = [
+        score(ROOT / "evals" / "datasets" / n)
+        for n in names
+        if (ROOT / "evals" / "datasets" / n).exists()
+    ]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
-        json.dumps({"screening_version": SCREENING_VERSION, "results": results}, indent=1, ensure_ascii=False)
+        json.dumps(
+            {"screening_version": SCREENING_VERSION, "results": results},
+            indent=1,
+            ensure_ascii=False,
+        )
         + "\n",
         encoding="utf-8",
     )

@@ -1,7 +1,8 @@
 """Write the API reference (docs/api/reference.md) from the exported OpenAPI document.
 
     uv run --project backend python scripts/export_openapi.py frontend/openapi.json
-    uv run --project backend python scripts/api_reference.py frontend/openapi.json docs/api/reference.md
+    uv run --project backend python scripts/api_reference.py <openapi.json> <reference.md>
+    (in this repository: frontend/openapi.json and docs/api/reference.md)
 
 The reference lists every operation by tag: method, path, summary and the documented response
 codes. A unit test regenerates it and compares, so it cannot drift from the code.

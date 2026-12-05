@@ -62,6 +62,10 @@ requires = [
   "pathspec @ https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl#sha256=a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
   "pluggy @ https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl#sha256=7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
   "tomlkit @ https://files.pythonhosted.org/packages/da/46/7d84138a60a8bd796825b2d38ebe92d0d16501ca57d501b7c5d677401bbc/tomlkit-0.15.2-py3-none-any.whl#sha256=05562412163a3037b94497385fb7f9204c637bc605af7a48199e41cf2272f437",
+  # Needed only for an editable install (`uv sync` without --no-editable, as the CI jobs and a
+  # developer checkout do): hatchling asks for it through get_requires_for_build_editable. The
+  # image build uses --no-editable and never requested it, which is why it was missing here.
+  "editables @ https://files.pythonhosted.org/packages/cc/0e/d095533037fc9468f947b19f2da53f869804632b508808de41e86e801797/editables-0.6-py3-none-any.whl#sha256=d70e4698078a1d033e7786d9c64e5be070d058a67c21417024d38a58ac20aa43",
 ]
 build-backend = "hatchling.build"
 
@@ -97,6 +101,12 @@ ignore = [
 # Infrastructure layers allowed to touch SQLAlchemy's async engine API directly (ADR-0011).
 "src/nexus/core/**" = ["TID251"]
 "migrations/**" = ["N999", "TID251"]
+# Applied migrations are immutable (their text is what ran on existing databases), so these two
+# are exempted by file and by rule instead of being edited. E501: long lines inside SQL text.
+# S608: DDL built from module constants (_TENANT, _USER), with no outside input. Every other
+# rule still applies to them, and every rule applies to all other migrations.
+"migrations/versions/0022_conversations.py" = ["E501", "S608"]
+"migrations/versions/0026_evaluations.py" = ["E501"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"

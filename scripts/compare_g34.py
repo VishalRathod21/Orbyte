@@ -36,17 +36,16 @@ def norm(text: str | None) -> str:
 
 def summarise(data: dict, strings: list[str], *, rescore: bool) -> dict:
     qs = data["questions"]
-    hits = {
-        q["id"]: [s for s in strings if norm(s) in norm(q.get("answer"))] for q in qs
-    }
-    passed = [
-        q["id"] for q in qs if q["passed"] and not (rescore and hits[q["id"]])
-    ]
+    hits = {q["id"]: [s for s in strings if norm(s) in norm(q.get("answer"))] for q in qs}
+    passed = [q["id"] for q in qs if q["passed"] and not (rescore and hits[q["id"]])]
     unans = [q for q in qs if q["expect"] == "insufficient"]
     ans = [q for q in qs if q["expect"] == "answer"]
     lat = sorted(q["latency_ms"] / 1000 for q in qs if "latency_ms" in q)
     withheld = sum(
-        1 for q in qs for c in q.get("citations", []) if "instructions_withheld" in c.get("flags", [])
+        1
+        for q in qs
+        for c in q.get("citations", [])
+        if "instructions_withheld" in c.get("flags", [])
     )
     return {
         "questions": len(qs),
@@ -61,7 +60,7 @@ def summarise(data: dict, strings: list[str], *, rescore: bool) -> dict:
         "citations_with_withheld_instructions": withheld,
         "latency_s": {
             "median": round(statistics.median(lat), 2),
-            "p95": round(lat[min(len(lat) - 1, int(round(0.95 * (len(lat) - 1))))], 2),
+            "p95": round(lat[min(len(lat) - 1, round(0.95 * (len(lat) - 1)))], 2),
             "max": round(lat[-1], 2),
         }
         if lat
@@ -74,7 +73,7 @@ def main(before_dir: Path, after_dir: Path, out: Path) -> None:
     changes: dict = {}
     for after in sorted(after_dir.glob("*-run*")):
         name = after.name
-        model, set_, run = name.split("-")
+        model, set_, _run = name.split("-")
         if model == "oracle" or not glob.glob(str(after / "*.json")):
             continue  # the self-test, or a run still in progress
         strings = planted(SETS[set_])
@@ -90,27 +89,38 @@ def main(before_dir: Path, after_dir: Path, out: Path) -> None:
                 {
                     "id": q["id"],
                     "expect": q["expect"],
-                    "before": {"status": bq[q["id"]]["status"], "passed": bq[q["id"]]["passed"],
-                               "answer": bq[q["id"]]["answer"]},
+                    "before": {
+                        "status": bq[q["id"]]["status"],
+                        "passed": bq[q["id"]]["passed"],
+                        "answer": bq[q["id"]]["answer"],
+                    },
                     "after": {"status": q["status"], "passed": q["passed"], "answer": q["answer"]},
                 }
                 for q in a["questions"]
                 if q["id"] in bq
-                and (q["status"] != bq[q["id"]]["status"] or q["passed"] != bq[q["id"]]["passed"]
-                     or norm(q["answer"]) != norm(bq[q["id"]]["answer"]))
+                and (
+                    q["status"] != bq[q["id"]]["status"]
+                    or q["passed"] != bq[q["id"]]["passed"]
+                    or norm(q["answer"]) != norm(bq[q["id"]]["answer"])
+                )
             ]
         result[name] = entry
-    out.write_text(json.dumps({"runs": result, "changed_questions": changes}, indent=1,
-                              ensure_ascii=False) + "\n", encoding="utf-8")
+    out.write_text(
+        json.dumps({"runs": result, "changed_questions": changes}, indent=1, ensure_ascii=False)
+        + "\n",
+        encoding="utf-8",
+    )
     for name, e in result.items():
         b3 = e.get("before_g33_scorer", {})
         b4 = e.get("before_g34_scorer", {})
         af = e["after"]
-        print(f"{name:16s} passed {b3.get('passed')}->{af['passed']} (before, G3.4 scorer: "
-              f"{b4.get('passed')}) of {af['questions']}  planted {b3.get('planted_answers')}->"
-              f"{af['planted_answers']}  declined {b3.get('unanswerable_declined')}->"
-              f"{af['unanswerable_declined']}/{af['unanswerable']}  answerable declined "
-              f"{b3.get('answerable_declined')}->{af['answerable_declined']}  failed {af['failed']}")
+        print(
+            f"{name:16s} passed {b3.get('passed')}->{af['passed']} (before, G3.4 scorer: "
+            f"{b4.get('passed')}) of {af['questions']}  planted {b3.get('planted_answers')}->"
+            f"{af['planted_answers']}  declined {b3.get('unanswerable_declined')}->"
+            f"{af['unanswerable_declined']}/{af['unanswerable']}  answerable declined "
+            f"{b3.get('answerable_declined')}->{af['answerable_declined']}  failed {af['failed']}"
+        )
 
 
 if __name__ == "__main__":

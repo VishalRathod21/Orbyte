@@ -54,7 +54,10 @@ class BackupSet:
 
 
 def scan(directory: Path) -> list[BackupSet]:
-    """Backup sets in ``directory``, oldest first. Verified = manifest says so and checksum matches."""
+    """Backup sets in ``directory``, oldest first.
+
+    Verified = the manifest says so and the checksum matches.
+    """
     groups: dict[str, list[Path]] = {}
     for path in directory.iterdir():
         match = NAME.match(path.name)
