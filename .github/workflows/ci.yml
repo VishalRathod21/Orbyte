@@ -67,10 +67,18 @@ jobs:
           name: coverage-unit
           path: backend/coverage.xml
 
-  integration-tests:
-    name: Integration tests (Testcontainers)
+  # The integration suite takes well over an hour on one runner, so it runs as eight jobs. Each
+  # job is a separate runner with its own Testcontainers stack (nothing is shared between
+  # shards) and runs whole test files, as assigned in backend/tests/integration/ci_shards.toml.
+  # The `integration-tests` job below checks that manifest and is the single gate.
+  integration-shard:
+    name: Integration shard ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false # every shard reports, so one failure does not hide another
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -97,7 +105,38 @@ jobs:
         # -v names each test as it starts, so a hang shows which test it is; faulthandler_timeout
         # (built into pytest) dumps every thread's stack when one test runs longer than five
         # minutes. Neither changes which tests run or what passes.
-        run: uv run pytest tests/integration -m integration --maxfail=10 -v -o faulthandler_timeout=300
+        run: |
+          mapfile -t files < <(uv run python ../scripts/integration_shards.py files ${{ matrix.shard }})
+          test "${#files[@]}" -gt 0
+          uv run pytest "${files[@]}" -m integration --maxfail=10 -v -o faulthandler_timeout=300
+
+  integration-tests:
+    name: Integration tests (Testcontainers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [integration-shard]
+    if: always() # report a result even when a shard failed; a skipped gate would read as passed
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - working-directory: backend
+        run: uv sync --frozen
+      - name: Every test file is in exactly one shard, and the shards collect the whole suite
+        # Fails when a test file is missing from the manifest or listed twice, when the manifest
+        # and the matrix above disagree on the number of shards, or when the shards together
+        # do not collect exactly the tests that `pytest tests/integration` collects.
+        run: uv run --project backend python scripts/integration_shards.py check --expect-shards 8
+      - name: All shards passed
+        env:
+          SHARDS_RESULT: ${{ needs.integration-shard.result }}
+        run: |
+          echo "integration shards: $SHARDS_RESULT"
+          test "$SHARDS_RESULT" = "success"
 
   image:
     name: Build image, scan, compose smoke test

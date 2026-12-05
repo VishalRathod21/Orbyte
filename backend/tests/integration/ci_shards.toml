@@ -1,0 +1,120 @@
+# Integration test shards for CI (.github/workflows/ci.yml).
+#
+# The suite takes well over an hour on a CI runner, so it runs as eight jobs. Each job has its
+# own Testcontainers stack and runs the files of one shard, in the order listed here.
+# Files are never split: module-scoped fixtures and in-file order stay intact.
+#
+# Every tests/integration/**/test_*.py file must appear in exactly one shard.
+# scripts/integration_shards.py check enforces that, and that the shards together collect
+# exactly the tests the whole directory collects. A new test file must be added here.
+#
+# Balanced on durations measured on 2026-12-05 and 2026-12-06 (a CI run for the files it
+# reached, a full local run, and each shard run on its own). On a workstation the shards take
+# between four and nine minutes each; keep every shard well under the 20-minute job limit.
+
+[shards.1]
+files = [
+  "tests/integration/test_agents.py",
+  "tests/integration/test_audit_log_api.py",
+  "tests/integration/test_dispatch_security.py",
+  "tests/integration/test_session_revocation.py",
+  "tests/integration/test_storage_s3_tls.py",
+  "tests/integration/test_tool_outcomes.py",
+]
+
+[shards.2]
+files = [
+  "tests/integration/gateway/test_gateway_ledger.py",
+  "tests/integration/test_admin.py",
+  "tests/integration/test_agents_priority_queue.py",
+  "tests/integration/test_audit_schema.py",
+  "tests/integration/test_conversations.py",
+  "tests/integration/test_management_api.py",
+  "tests/integration/test_operator_bootstrap_sessions.py",
+  "tests/integration/test_retention_ledger_durability.py",
+  "tests/integration/test_worker.py",
+]
+
+[shards.3]
+files = [
+  "tests/integration/gateway/test_gateway_db_security.py",
+  "tests/integration/test_database.py",
+  "tests/integration/test_durable_schedule.py",
+  "tests/integration/test_evaluation_batches.py",
+  "tests/integration/test_governance.py",
+  "tests/integration/test_invitation_backstop.py",
+  "tests/integration/test_invitations_api.py",
+  "tests/integration/test_observability.py",
+  "tests/integration/test_rag_api.py",
+  "tests/integration/test_tools.py",
+]
+
+[shards.4]
+files = [
+  "tests/integration/test_documents_judge.py",
+  "tests/integration/test_evaluations.py",
+  "tests/integration/test_invitation_forgery.py",
+  "tests/integration/test_llm_gateway_completion.py",
+  "tests/integration/test_lost_message_recovery_evals.py",
+  "tests/integration/test_qdrant_security.py",
+  "tests/integration/test_secret_hygiene.py",
+  "tests/integration/test_tenancy.py",
+  "tests/integration/test_tenant_tasks.py",
+]
+
+[shards.5]
+files = [
+  "tests/integration/gateway/test_gateway_config.py",
+  "tests/integration/test_documents_reindex.py",
+  "tests/integration/test_documents_rescreen.py",
+  "tests/integration/test_identity_schema.py",
+  "tests/integration/test_lost_message_recovery_crash.py",
+  "tests/integration/test_m1_closeout.py",
+  "tests/integration/test_overlap_protections.py",
+  "tests/integration/test_permission_catalog.py",
+  "tests/integration/test_rag_answer_eval.py",
+  "tests/integration/test_rag_eval.py",
+  "tests/integration/test_task_recovery.py",
+  "tests/integration/test_worker_qdrant.py",
+]
+
+[shards.6]
+files = [
+  "tests/integration/test_agent_paused_run_race.py",
+  "tests/integration/test_compose_qdrant.py",
+  "tests/integration/test_documents_api.py",
+  "tests/integration/test_documents_ingestion.py",
+  "tests/integration/test_documents_trust_owner_approval.py",
+  "tests/integration/test_migration_state.py",
+  "tests/integration/test_retention.py",
+  "tests/integration/test_retention_ledger.py",
+  "tests/integration/test_sdk.py",
+]
+
+[shards.7]
+files = [
+  "tests/integration/test_api_readiness.py",
+  "tests/integration/test_api_readiness_qdrant.py",
+  "tests/integration/test_approvals.py",
+  "tests/integration/test_audit_only_scope.py",
+  "tests/integration/test_authorization.py",
+  "tests/integration/test_documents_trust.py",
+  "tests/integration/test_llm_chat_api.py",
+  "tests/integration/test_llm_quality_limits.py",
+  "tests/integration/test_operator_reset.py",
+  "tests/integration/test_retention_ledger_tls.py",
+  "tests/integration/test_storage_s3.py",
+]
+
+[shards.8]
+files = [
+  "tests/integration/gateway/test_gateway_audit_isolation.py",
+  "tests/integration/test_agent_run_events.py",
+  "tests/integration/test_auth_api.py",
+  "tests/integration/test_documents_ingestion_ranges.py",
+  "tests/integration/test_documents_lexical.py",
+  "tests/integration/test_lost_message_recovery.py",
+  "tests/integration/test_ollama_gateway.py",
+  "tests/integration/test_rate_limiter.py",
+  "tests/integration/test_retention_lifecycle.py",
+]
