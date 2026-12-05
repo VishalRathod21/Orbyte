@@ -9,8 +9,16 @@ repos:
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
+      # .gitattributes checks PowerShell scripts out with CRLF on every platform (*.ps1 eol=crlf),
+      # so they are held to CRLF here and everything else to LF. Forcing LF on them failed on a
+      # clean Linux checkout.
       - id: mixed-line-ending
         args: [--fix=lf]
+        exclude: '\.ps1$'
+      - id: mixed-line-ending
+        name: mixed line ending (PowerShell, CRLF)
+        args: [--fix=crlf]
+        files: '\.ps1$'
       - id: check-yaml
       - id: check-toml
       - id: check-merge-conflict
