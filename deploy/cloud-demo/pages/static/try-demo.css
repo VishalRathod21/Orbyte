@@ -1,0 +1,78 @@
+/* The entry page of the public demo (served by _worker.js at /try-demo). Plain CSS, no script. */
+:root {
+  color-scheme: dark light;
+  --bg: #0b0b0c;
+  --fg: #f2f2f3;
+  --muted: #a3a3ab;
+  --line: #2a2a2e;
+  --accent: #f26a1b;
+  --link: #ff9a5c;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #ffffff;
+    --fg: #121214;
+    --muted: #55555e;
+    --line: #dcdce0;
+    --accent: #d9560b;
+    --link: #b8470a;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: 3rem 1.25rem 4rem;
+}
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+  margin: 0 0 0.75rem;
+}
+h2 {
+  font-size: 1.05rem;
+  margin: 2.5rem 0 0.5rem;
+}
+.lead,
+li {
+  color: var(--muted);
+}
+li {
+  margin: 0.4rem 0;
+}
+ul {
+  padding-left: 1.2rem;
+}
+.notice {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+}
+button {
+  font: inherit;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--accent);
+  border: 0;
+  border-radius: 8px;
+  padding: 0.7rem 1.4rem;
+  margin-top: 0.75rem;
+  cursor: pointer;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+a {
+  color: var(--link);
+}

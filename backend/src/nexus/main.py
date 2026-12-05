@@ -16,7 +16,7 @@ from nexus.api import metrics as metrics_router
 from nexus.api import v1 as api_v1
 from nexus.api.errors import install_error_handlers
 from nexus.api.metrics import queue_depths
-from nexus.api.middleware import RequestContextMiddleware
+from nexus.api.middleware import EdgeKeyMiddleware, RequestContextMiddleware
 from nexus.core.config import QdrantAccess, Settings, get_settings
 from nexus.core.container import Container
 from nexus.core.logging import configure_logging, get_logger
@@ -147,6 +147,10 @@ def create_app(  # noqa: PLR0915 - the app's wiring, in one place
         redoc_url=None,
         openapi_url=None if settings.is_deployed else "/openapi.json",
     )
+    # Added first, so it runs inside the request context: a refusal still gets a request id
+    # and an access-log line.
+    if settings.edge_key is not None:
+        app.add_middleware(EdgeKeyMiddleware, key=settings.edge_key.get_secret_value())
     app.add_middleware(RequestContextMiddleware)
     install_error_handlers(app)
     app.include_router(health.router)

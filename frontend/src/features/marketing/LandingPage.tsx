@@ -33,6 +33,7 @@ import { Link } from "react-router";
 import { useSession } from "@/auth/SessionProvider";
 import { DemoApprovalNotice } from "@/components/DemoApprovalNotice";
 import { cn } from "@/lib/cn";
+import { isPublicDemo, PUBLIC_DEMO_ENTRY } from "@/lib/publicDemo";
 import { useTheme } from "@/lib/theme";
 import "./marketing.css";
 import { HeroStage } from "./HeroStage";
@@ -71,6 +72,16 @@ function useDestinations() {
 
 function PrimaryCta({ size = "md" }: { size?: "md" | "lg" }) {
   const to = useDestinations();
+  // The public demo has no sign-up: its entry page (served by the demo's edge, hence a plain
+  // link and a full page load) gives each visitor a temporary read-only account.
+  if (!to.signedIn && isPublicDemo()) {
+    return (
+      <a href={PUBLIC_DEMO_ENTRY} className={pill("primary", size)}>
+        Try the read-only demo
+        <ArrowRight className="mk-arrow size-4" aria-hidden="true" />
+      </a>
+    );
+  }
   return (
     <Link to={to.signedIn ? to.workspace : "/signup"} className={pill("primary", size)}>
       {to.signedIn ? "Open workspace" : "Get started"}
@@ -81,7 +92,7 @@ function PrimaryCta({ size = "md" }: { size?: "md" | "lg" }) {
 
 function SignInLink({ className }: { className: string }) {
   const to = useDestinations();
-  return to.signedIn ? null : (
+  return to.signedIn || isPublicDemo() ? null : (
     <Link to="/login" className={className}>
       Sign in
     </Link>
@@ -726,6 +737,12 @@ function FooterAccountLinks() {
         Open workspace
         <ArrowUpRight className="size-3.5" aria-hidden="true" />
       </Link>
+    </li>
+  ) : isPublicDemo() ? (
+    <li>
+      <a href={PUBLIC_DEMO_ENTRY} className={link}>
+        Try the read-only demo
+      </a>
     </li>
   ) : (
     <>

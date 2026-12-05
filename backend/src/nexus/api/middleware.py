@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
+import ipaddress
+import json
 import re
 import time
 import uuid
@@ -74,3 +77,60 @@ class RequestContextMiddleware:
                     duration_ms=round((time.perf_counter() - start) * 1000, 2),
                 )
             clear_context()
+
+
+EDGE_KEY_HEADER = "x-nexus-edge-key"
+EDGE_CLIENT_HEADER = "x-nexus-edge-client"
+_EDGE_EXEMPT_PATHS = frozenset({"/healthz"})  # liveness for the host's own probe; says nothing
+
+
+class EdgeKeyMiddleware:
+    """Refuses every request that does not carry the configured edge key (NEXUS_EDGE_KEY).
+
+    For deployments where a reverse proxy on another host is the only intended caller, and
+    the API's own host puts further proxies in between. The holder of the key also names the
+    client address (X-Nexus-Edge-Client): sign-in limits and audit records then use the
+    visitor's address whatever those other proxies do to X-Forwarded-For. Nobody without the
+    key can supply either.
+    """
+
+    def __init__(self, app: ASGIApp, key: str) -> None:
+        self.app = app
+        self._key = key.encode()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") in _EDGE_EXEMPT_PATHS:
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope["headers"])
+        if hmac.compare_digest(headers.get(EDGE_KEY_HEADER.encode(), b""), self._key):
+            named = headers.get(EDGE_CLIENT_HEADER.encode(), b"").decode("latin-1")
+            try:
+                address = str(ipaddress.ip_address(named)) if named else None
+            except ValueError:
+                address = None  # not an address: keep what the server saw
+            if address is not None:
+                scope["client"] = (address, 0)
+            await self.app(scope, receive, send)
+            return
+        body = json.dumps(
+            {
+                "type": "about:blank",
+                "title": "Forbidden",
+                "status": 403,
+                "detail": "This API is reachable only through its site.",
+                "code": "edge_key_required",
+            }
+        ).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    (b"content-type", b"application/problem+json"),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"cache-control", b"no-store"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})

@@ -1,13 +1,15 @@
 /**
  * Global banners above the header: offline, session renewal trouble, and degraded services
- * (GET /readyz at most once per 60 s; dismissible for this page session only).
+ * (GET /readyz at most once per 60 s; dismissible for this page session only). In the public
+ * demo, one more: what the demo is, so nobody mistakes it for a private workspace.
  */
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, WifiOff, X } from "lucide-react";
+import { AlertTriangle, Info, WifiOff, X } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { keys } from "@/api/keys";
 import { useApi } from "@/auth/RuntimeContext";
 import { useSession } from "@/auth/SessionProvider";
+import { isPublicDemo } from "@/lib/publicDemo";
 
 function subscribeOnline(onChange: () => void) {
   window.addEventListener("online", onChange);
@@ -53,6 +55,7 @@ export function Banners() {
   const { renewalOk } = useSession();
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine);
   const [degradedDismissed, setDegradedDismissed] = useState(false);
+  const [demoDismissed, setDemoDismissed] = useState(false);
   const readiness = useQuery({
     queryKey: keys.readiness(),
     queryFn: ({ signal }) => api.get<{ status: string }>("/readyz", { signal }),
@@ -63,6 +66,13 @@ export function Banners() {
   const degraded = readiness.isError && readiness.error && online;
   return (
     <>
+      {isPublicDemo() && !demoDismissed ? (
+        <Banner icon={<Info />} onDismiss={() => setDemoDismissed(true)}>
+          Public read-only demo: public sample documents only. Uploads, agents and approvals are
+          switched off, and answers may come from an external model provider. Don&apos;t enter
+          personal or confidential information.
+        </Banner>
+      ) : null}
       {!online ? (
         <Banner icon={<WifiOff />}>
           You&apos;re offline. Orbyte will reconnect when your connection returns.

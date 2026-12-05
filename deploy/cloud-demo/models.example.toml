@@ -1,0 +1,17 @@
+# Model routes of the cloud demo. The TEXT of this file goes into the API's setting
+# ORBYTE_LLM_MODELS_TOML (the host cannot mount files); it is not read from disk in the cloud.
+#
+# One route, to an external provider, used only for the demo workspace of public sample
+# documents after its owner has opted in (seed_demo.py --external-inference on). Agents never use
+# external providers, whatever is configured here (ADR-0044).
+#
+# Replace the model id with one your provider account can call, and set verified_on to the day
+# you made a successful test call. The placeholder below is refused at start on purpose.
+[[models]]
+alias = "demo"
+provider = "groq"
+model = "placeholder-groq-model-id"
+max_output_tokens = 512
+verified_on = 2026-12-06
+temperature = true
+timeout_seconds = 60

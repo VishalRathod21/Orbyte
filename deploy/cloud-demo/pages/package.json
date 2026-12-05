@@ -1,0 +1,6 @@
+{
+  "name": "orbyte-cloud-demo-pages",
+  "private": true,
+  "type": "module",
+  "description": "Marks _worker.js as an ES module for Node (tests and local rehearsal). No dependencies."
+}

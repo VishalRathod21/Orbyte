@@ -13,10 +13,11 @@ workspace, each with the source it came from. When the documents do not hold the
 says so instead of guessing. It runs entirely on your own machine with local models: by default
 nothing is sent to an outside AI provider.
 
-> **Status (2026-12-05): release candidate RC1, accepted as a _local_ release candidate with
-> documented limitations.** Everything here was built and verified on one workstation.
-> **There is no publicly reachable demo yet** (see [Public demo](#public-demo)), and the project
-> is not claimed to be production-ready.
+> **Status (2026-12-06): release candidate RC1, accepted as a _local_ release candidate with
+> documented limitations.** Everything here was built and verified on one workstation, and the
+> CI workflow in this repository is green. A reduced, read-only cloud demo is prepared and
+> rehearsed locally. **There is no publicly reachable demo yet** (see [Public demo](#public-demo)),
+> and the project is not claimed to be production-ready.
 
 ---
 
@@ -100,7 +101,11 @@ flowchart LR
   process with purge credentials; approval resumes have their own worker so they are never queued
   behind new runs.
 
-Design decisions are recorded in 48 architecture decision records in [docs/adr/](docs/adr/).
+Design decisions are recorded in 49 architecture decision records in [docs/adr/](docs/adr/).
+
+A second, much smaller hosting profile exists for a public demo without a server of your own:
+the API alone behind an edge worker, read-only, with sample documents
+([Public demo](#public-demo), [deploy/cloud-demo/](deploy/cloud-demo/README.md)).
 
 ## Technology stack
 
@@ -296,21 +301,40 @@ More: [docs/deployment.md](docs/deployment.md#troubleshooting).
 
 ## Public demo
 
-**There is no public demo link yet.** The deployment is prepared and runs on a workstation,
-bound to `127.0.0.1`. Publishing it needs a tunnel that the network's administrator has to
-enable, and that has not happened. A link will be added here only after it has been checked from
-an independent outside connection.
+**There is no public demo link yet.** A link will be added here only after the site has been
+checked from an independent outside connection.
 
-What to expect when it exists:
+What is prepared is a **reduced, read-only demo** that needs no server of your own and no payment
+card ([deploy/cloud-demo/](deploy/cloud-demo/README.md), [ADR-0050](docs/adr/0050-read-only-cloud-demo.md)).
+It was rehearsed end to end on one workstation on 2026-12-06, with local stand-ins for every
+hosted service. No hosting account exists yet, so nothing below has run in a real cloud.
 
-- **It runs on one workstation, not in a cloud.** It is reachable only while that machine is
-  powered on, online and running Docker. There is no uptime promise.
-- **Sign-up is closed.** Visitors see the product pages; an account needs an invitation.
-- **Live:** sign-in, uploads, grounded answers with citations, document agents, the audit log.
-- **Not live:** approvals and tool-using agents. They are shown as a labelled recording.
-- **Slow under load:** one model request at a time on two CPU cores, roughly 3 to 25 seconds an
-  answer.
-- **Sample data only.** Do not upload anything private to a demo.
+<p align="center">
+  <img src="docs/assets/cloud-demo/knowledge-base.png" alt="The demo's knowledge base: eight sample documents with their trust labels, one of them flagged" width="49%">
+  <img src="docs/assets/cloud-demo/ask-sources.png" alt="A question in the demo with the passages retrieved for it, each naming its document" width="49%">
+</p>
+<p align="center"><em>Screenshots from the local rehearsal of the demo (a visitor account, passages-only mode).</em></p>
+
+How it works:
+
+- **One click, no account.** Each visitor gets an own temporary viewer account, created through
+  Orbyte's ordinary invitation flow. No e-mail address, no password, nothing shared with others.
+- **Public sample documents only:** eight short documents about an invented parcel depot
+  ([deploy/cloud-demo/samples/](deploy/cloud-demo/samples/)). One of them deliberately tries to
+  instruct the assistant, to show the screening.
+- **Live:** reading the documents and their trust labels, asking questions, streamed answers,
+  cited passages, refusals when the evidence is missing, own conversations.
+- **Switched off:** uploads, agents, tool calls, approvals, evaluations, sign-in, sign-up,
+  password changes, member lists and workspace settings. The edge refuses them, and behind it the
+  API refuses them again by role. The approvals walkthrough is a labelled recording.
+- **Answers** come from an external model provider, only for this sample workspace and only if
+  switched on; otherwise, and when the provider's free limit is used up, the retrieved passages
+  are shown. Agents never use an external provider.
+- **It sleeps.** The API host stops when nobody visits; the first request then takes about a
+  minute. There is no uptime promise.
+
+The full product (uploads, agents, approvals, retention) runs with Docker Compose on your own
+machine: see [Quick start](#quick-start).
 
 ## Backup and restore
 
@@ -339,10 +363,13 @@ when each was last run.
 
 | Suite | Result | Date |
 |---|---|---|
-| Backend unit tests | **2,874 passed**, 0 failed, 2 skipped (an opt-in real-model group) | 2026-12-05 |
-| Backend integration tests (Testcontainers: PostgreSQL, Redis, RabbitMQ, S3) | **1,306 passed**, 0 failed, 2 skipped (an opt-in evaluation group) | 2026-12-03 |
+| Backend unit tests | **2,896 passed**, 0 failed, 2 skipped (an opt-in real-model group) | 2026-12-06 |
+| Backend integration tests (Testcontainers: PostgreSQL, Redis, RabbitMQ, S3) | **1,306 passed**, 0 failed, 2 skipped (an opt-in evaluation group), as eight isolated shards | 2026-12-06 |
+| GitHub Actions on `main` (lint, unit, eight integration shards, frontend, both image builds with a HIGH/CRITICAL vulnerability gate) | all jobs passed | 2026-12-06 |
 | Unit suite run inside the release backend image | 2,849 passed, 0 failed, 2 skipped | 2026-12-05 |
-| Frontend unit tests (Vitest) | **426 passed** in 21 files | 2026-12-05 |
+| Frontend unit tests (Vitest) | **431 passed** in 22 files | 2026-12-06 |
+| Cloud demo: edge worker tests | 20 of 20 | 2026-12-06 |
+| Cloud demo: local rehearsal (API alone at 0.1 CPU and 512 MB, database without a superuser) | outside-in checks 44 of 44; refusals, rate limit and outages 19 of 19; Microsoft Edge walk 14 of 14 | 2026-12-06 |
 | Production browser tests (Playwright, Microsoft Edge) on the release images | **12 of 12** | 2026-12-05 |
 | Outside-in check of the web server (`scripts/verify_web.py`) | 121 of 121 with TLS at the web server; 119 of 119 behind a TLS proxy | 2026-12-05 |
 | Concurrent workload (12 threads, three workspaces) | 110,799 requests, no stall, no cross-workspace leak | 2026-12-05 |
@@ -357,12 +384,15 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lin
 cd ../frontend && npm test && npm run build && npm run size
 ```
 
-**Not verified:** a public host; ARM64 on real hardware; an 8 GB laptop; sustained load; an image
-vulnerability scan; the CI workflow in this repository on GitHub's runners.
+**Not verified:** any public host or hosting provider (the cloud demo was rehearsed with local
+stand-ins only); ARM64 on real hardware; an 8 GB laptop; sustained load.
 
 ## Known limitations
 
 - No public deployment has been verified. One workstation is not high availability.
+- The prepared cloud demo is read-only and runs no background workers: no uploads, agents,
+  approvals, evaluations or retention there, and its database keeps one stated deviation
+  ([deploy/cloud-demo/README.md](deploy/cloud-demo/README.md)).
 - No live approvals or tools in the public-demo profile (a recording instead).
 - Only plain-text and Markdown uploads. One model request at a time on the CPU.
 - Prompt-injection screening is weak. Tool results cannot be cited.
@@ -379,11 +409,13 @@ The full list: [docs/release/README.md](docs/release/README.md#known-limitations
 
 Only what is genuinely left:
 
-1. Enable the tunnel and verify the public demo from outside; add the link here.
+1. Create the hosting accounts, deploy the read-only cloud demo, verify it from outside
+   (`deploy/cloud-demo/verify_demo.mjs`), and add the link here.
 2. Move the deletion ledger and encrypted backup copies to a separate storage provider.
 3. An outside availability probe and alert delivery.
 4. Validate ARM64 on real hardware and the 8 GB laptop profile.
-5. An image vulnerability scan in CI, and a first green CI run on GitHub.
+5. Rebuild the release images from the current Dockerfiles (they include operating-system
+   security updates that the accepted release images predate).
 6. PDF and office document ingestion.
 7. A stronger prompt-injection defence.
 8. An agent editor in the app; citable tool results.
@@ -396,7 +428,9 @@ Only what is genuinely left:
 | [docs/release/SECURITY.md](docs/release/SECURITY.md) | security and data handling |
 | [docs/release/DEMO.md](docs/release/DEMO.md) | how to give a demo |
 | [docs/release/RELEASE_NOTES.md](docs/release/RELEASE_NOTES.md) | release notes |
+| [docs/release/TECHNICAL_WALKTHROUGH.md](docs/release/TECHNICAL_WALKTHROUGH.md) | the design explained end to end, with the trade-offs |
 | [docs/deployment.md](docs/deployment.md), [docs/amd64-runbook.md](docs/amd64-runbook.md) | production stack and operator's runbook |
+| [deploy/cloud-demo/README.md](deploy/cloud-demo/README.md) | the read-only cloud demo: design, limits, deployment order, what is and is not validated |
 | [docs/operations.md](docs/operations.md) | process roles, migrations, operator commands, retention |
 | [docs/configuration.md](docs/configuration.md) | every setting |
 | [docs/api/](docs/api/) | API guide and reference |

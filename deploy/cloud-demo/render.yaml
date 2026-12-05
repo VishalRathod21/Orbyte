@@ -1,0 +1,90 @@
+# The API of the Orbyte cloud demo as a Render web service on the free plan.
+#
+# NOT applied by anything in this repository. Create the service by hand with these values, or
+# point a Render Blueprint at this file (not tried: see deploy/cloud-demo/README.md, "Not
+# validated"). Every value marked `sync: false` is a secret or an address you enter in the
+# dashboard; none of them is stored in Git.
+services:
+  - type: web
+    name: orbyte-demo-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/cloud-demo/api.Dockerfile
+    dockerContext: ./backend
+    # Liveness only. /readyz needs the edge key and touches every backing service.
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: NEXUS_ENV
+        value: production
+      - key: NEXUS_LOG_FORMAT
+        value: json
+      - key: NEXUS_LOG_LEVEL
+        value: INFO
+      # Sign-up is on only while seed_demo.py --signup creates the workspace, then off again.
+      - key: NEXUS_SIGNUP_ENABLED
+        value: "false"
+      - key: NEXUS_AUTH_COOKIE_SECURE
+        value: "true"
+      # The public site's origin, for example https://orbyte-demo.pages.dev (https, no slash).
+      - key: NEXUS_AUTH_ALLOWED_ORIGINS
+        sync: false
+      # Only the site's worker holds this key; without it the API answers 403 to everyone.
+      - key: NEXUS_EDGE_KEY
+        sync: false
+      # postgresql+asyncpg://nexus_app:...@<direct host, not the pooled one>/<db>?ssl=require
+      - key: NEXUS_DATABASE_URL
+        sync: false
+      # rediss://default:...@<host>:6379/0  (the free Redis has one database: both use /0)
+      - key: NEXUS_REDIS_URL
+        sync: false
+      - key: NEXUS_CELERY_RESULT_BACKEND
+        sync: false
+      # amqps://user:...@<host>/<vhost>
+      - key: NEXUS_CELERY_BROKER_URL
+        sync: false
+      - key: NEXUS_S3_ENDPOINT_URL
+        sync: false
+      - key: NEXUS_S3_BUCKET
+        sync: false
+      - key: NEXUS_S3_REGION
+        sync: false
+      - key: NEXUS_S3_ACCESS_KEY_ID
+        sync: false
+      - key: NEXUS_S3_SECRET_ACCESS_KEY
+        sync: false
+      # Object stores other than AWS do not document the newer checksum framing: use the
+      # classic one (found in the 2026-12-05 preparation work; not tried against a real bucket).
+      - key: AWS_REQUEST_CHECKSUM_CALCULATION
+        value: when_required
+      - key: AWS_RESPONSE_CHECKSUM_VALIDATION
+        value: when_required
+      - key: NEXUS_QDRANT_URL
+        sync: false
+      # The READ-ONLY key. The API refuses to start with any other access level.
+      - key: NEXUS_QDRANT_API_KEY
+        sync: false
+      - key: NEXUS_QDRANT_ACCESS
+        value: read_only
+      - key: NEXUS_EMBEDDING_THREADS
+        value: "1"
+      - key: NEXUS_CSRF_SECRET
+        sync: false
+      - key: NEXUS_JWT_KEY_ID
+        sync: false
+      - key: NEXUS_JWT_SIGNING_KEY
+        sync: false
+      # Optional answers from an external provider (sample documents only; the workspace must
+      # also be opted in by seed_demo.py --external-inference on). Leave all three unset to
+      # serve retrieved passages only.
+      - key: NEXUS_LLM_GROQ_API_KEY
+        sync: false
+      # The text of a model routes file (deploy/cloud-demo/models.example.toml).
+      - key: ORBYTE_LLM_MODELS_TOML
+        sync: false
+      - key: NEXUS_RAG_MODEL_ALIAS
+        sync: false
+      # A ceiling on model calls per workspace per day, below the provider's free limit.
+      - key: NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE
+        value: "400"

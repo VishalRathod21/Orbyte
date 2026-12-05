@@ -1,0 +1,197 @@
+# Orbyte read-only cloud demo
+
+A reduced, read-only public demo of Orbyte that costs nothing and needs no payment card:
+visitors ask questions about eight public sample documents and check every answer against the
+passages it cites. It is **not** the complete product and does not pretend to be.
+
+**Status: prepared and rehearsed on one machine. Not deployed.** No provider account exists yet.
+Section 7 lists exactly what has and has not been validated.
+
+## 1. What runs where
+
+```mermaid
+flowchart LR
+    V([Visitor's browser]) -->|one origin, HTTPS| W["Cloudflare Pages<br/>static app + worker<br/>(pages/_worker.js)"]
+    W -->|"/v1/*, /readyz<br/>edge key + visitor address"| A["API only<br/>free container host<br/>(api.Dockerfile)"]
+    A --> P[(PostgreSQL<br/>managed, no superuser)]
+    A --> Q[(Qdrant<br/>read-only key)]
+    A --> R[(Redis<br/>sign-in limits)]
+    A --> M[[RabbitMQ<br/>connected, unused]]
+    A --> S[(Object storage<br/>sample files)]
+    A -. "opt-in, sample passages only" .-> G[External model provider]
+    L([Operator's laptop]) -. "once: migrate, transfer, ingest samples" .-> P & Q & S & M
+```
+
+| Part | Here | Standard installation |
+|---|---|---|
+| Edge | a Pages worker with the same headers, CSP nonce and same-origin proxy | the `web` container (nginx) |
+| API | the same code, alone, with the embedding model built into its image | plus five workers and a scheduler |
+| Workers, scheduler | **none.** Run once from a laptop to ingest the samples | always on |
+| Model | optional external provider for the sample workspace; otherwise passages only | local model server |
+| Deletion ledger, retention | not running (fixed sample data, no uploads) | retention worker and an independent store |
+
+## 2. What a visitor can and cannot do
+
+A visitor presses "Start the demo" on `/try-demo`. The worker invites a new address
+(`visitor-<random>@<your domain>`) with the **viewer** role through Orbyte's ordinary
+invitation flow, accepts it with a random password that is used once and never stored, and
+passes the session cookies to the browser. Every visitor has an own account; nothing is shared.
+
+| Allowed | Refused |
+|---|---|
+| read the sample documents and their trust labels | uploading, deleting or re-screening documents |
+| ask questions, stream answers, open cited passages | agents, tool calls, approvals, evaluations |
+| own conversations: create, rename, delete | sign-in, sign-up, password change, API keys |
+| | member and invitation lists (they contain addresses) |
+| | workspace settings, audit log, direct model calls |
+
+Enforced twice: the worker passes only an allow-list of API calls
+(`WRITE_ALLOW`, `READ_DENY` in `pages/_worker.js`), and behind it the API applies the viewer
+role's permissions as always. The API accepts requests only with the edge key
+(`NEXUS_EDGE_KEY`), so it cannot be used around the worker.
+
+**Disclosed on the site** (entry page and in-app banner): sample documents only; uploads, agents
+and approvals are off; answers may come from an external provider; the server sleeps and wakes in
+about a minute; do not enter personal information; the approvals walkthrough is a recording.
+
+## 3. What this profile gives up, stated plainly
+
+- **No background work.** Nothing uploaded could be processed, nothing is purged, no lost-message
+  recovery runs. Acceptable only because visitors cannot upload and the data is fixed.
+- **Private networks are gone.** The database, Redis, Qdrant and the broker are internet endpoints
+  protected by TLS and credentials. In the standard installation Qdrant has no route out at all.
+- **Secrets live in several provider dashboards.** Each provider is part of the trust boundary.
+- **The demo host's password is a secret of the site.** Whoever obtains it controls the demo
+  workspace (public samples only), not any other workspace.
+- **Database: one stated deviation.** See section 5.
+- **Free plans can change or disappear**, and idle services are suspended or deleted (section 8).
+
+ADR-0044 is untouched: agents cannot run here at all, and no agent content goes to an external
+provider.
+
+## 4. Files
+
+| File | Purpose |
+|---|---|
+| `pages/_worker.js` | the edge: proxy, headers and CSP nonce, read-only rules, visitor entry |
+| `pages/static/` | `_routes.json`, `_headers` (for `/assets/*`), `try-demo.css` |
+| `pages/assemble.mjs` | copies those into a finished `frontend/dist` |
+| `pages/local-server.mjs` | runs the worker on this machine (rehearsal, tests) |
+| `pages/worker.test.mjs` | 20 tests: `node --test deploy/cloud-demo/pages/worker.test.mjs` |
+| `pages.env.example` | the worker's settings |
+| `api.Dockerfile`, `render.yaml` | the API image and its host settings |
+| `models.example.toml` | the optional external model route |
+| `../postgres/bootstrap-managed.sql`, `-finish.sql` | database roles without a superuser |
+| `transfer_schema.py` | moves a migrated, empty schema to the managed database |
+| `seed_demo.py`, `samples/` | workspace, demo host, sample documents, inference opt-in |
+| `verify_demo.mjs` | 44 outside-in checks of a running demo |
+
+## 5. Database: why the migrations run elsewhere
+
+A managed PostgreSQL 16 has no superuser. PostgreSQL 16 gives the role that creates a role an
+`ADMIN` membership in it that the creator cannot revoke. Migration 0029 refuses to run while
+anybody but the migration role is a member of `nexus_dispatch` or administers it. On a managed
+database that can never be satisfied, and the migrations must not be weakened to allow it.
+
+So: migrate a throw-away local database where a superuser exists, then move the empty schema.
+
+1. Local source (any PostgreSQL 16 with pgvector): `bootstrap.sql` as superuser, then
+   `nexus migrate`.
+2. Managed target, as the provider's account role: `bootstrap-managed.sql`.
+3. `transfer_schema.py --source ... --target ...`. It restores every object under its real
+   owner, applies the privileges of the definer-owned functions as their owners, compares the
+   two schemas statement by statement, and runs `bootstrap-managed-finish.sql`.
+
+**The deviation you accept:** the provider's account role keeps `ADMIN` on the seven `nexus_*`
+roles. It could grant itself their privileges. The application never receives that role's
+credentials; treat them like a superuser password. Everything else is verified identical:
+ownership, grants, row-level security policies, role attributes and memberships.
+
+Later schema changes need the same procedure with a data migration plan. For a demo with fixed
+sample data, the simple path is a new, empty database and a fresh seed.
+
+## 6. Deployment order (for when the accounts exist)
+
+Nothing here has been done. Each step that touches a provider needs the owner.
+
+1. **Accounts** (no card): PostgreSQL, Qdrant, Redis, RabbitMQ, object storage, container host,
+   Cloudflare, and optionally a model provider.
+2. **Secrets** on a laptop, outside the repository: `uv run --project backend python
+   scripts/generate_env.py --output <folder>/secrets.env` gives the CSRF secret and the JWT key.
+   Generate the edge key and the two demo passwords separately (32+ random bytes each).
+3. **Database**: section 5. Use the provider's direct endpoint, not the pooled one.
+4. **Vector store**: create an admin key (laptop only) and a read-only key (API).
+5. **API**: create the service from `render.yaml` with `NEXUS_SIGNUP_ENABLED=true` for now.
+   Check `https://<api>/healthz` answers and `https://<api>/readyz` answers 403.
+6. **Seed**, from the laptop: start the two workers against the cloud services
+   (`nexus worker --queues=ingest,ingest_bulk --pool=threads --concurrency=1` with the admin
+   vector key, and `nexus worker --queues=default,evals`), run `seed_demo.py --signup`, stop the
+   workers, set `NEXUS_SIGNUP_ENABLED=false` on the API and redeploy it.
+7. **Site**: a Pages project on this repository; build command
+   `cd frontend && npm ci && npm run build && node ../deploy/cloud-demo/pages/assemble.mjs dist`,
+   output directory `frontend/dist`; settings from `pages.env.example`.
+8. **Verify from outside**: `node deploy/cloud-demo/verify_demo.mjs https://<site>` with
+   `ORBYTE_VERIFY_API_URL=https://<api>`. All 44 checks must pass before the link is published.
+9. **Optional answers**: model key and routes on the API, then
+   `seed_demo.py --external-inference on`; test the over-limit path (HTTP 429, passages shown).
+10. **Keep-alive and backup**: section 8.
+
+## 7. What has been validated, and what has not
+
+**Rehearsed on one workstation on 2026-12-06** (`docs/reports/release-completion/`): the worker
+through a local stand-in for Pages; the API alone, limited to 0.1 CPU and 512 MB, against a
+database prepared exactly as in section 5 on a PostgreSQL 16 with a non-superuser `CREATEROLE`
+account role; local Redis, RabbitMQ, Qdrant and an S3 server; a fake model.
+
+| Validated locally | Result |
+|---|---|
+| Worker: headers, nonce, proxy, read-only rules, visitor entry, failures | 20 of 20 tests |
+| Database bootstrap without a superuser, transfer, comparison | schema identical (5,635 statements) |
+| API starts and is ready with no workers; refuses everything without the edge key | yes |
+| Seeding through the real upload and ingestion path | 8 documents, screening flagged the untrusted one |
+| Outside-in verification through the worker | 44 of 44 |
+| The API's own refusals behind the edge, rate limit on entry, outages of each service | 19 of 19 |
+| Timings at 0.1 CPU | visitor entry 1.0 s, first answer 2.5 s, later answers 0.7 s |
+| API memory after use | 395 MiB of 512 MiB |
+
+**Not validated: needs real accounts.**
+
+- Cloudflare Pages itself: `_routes.json`, `_headers` for `/assets/*` (including removing the
+  `Access-Control-Allow-Origin` header Pages adds), the 10 ms CPU limit, how `Set-Cookie` with
+  the `__Host-` prefix passes, streaming duration, and the terms for the 20 MB recording.
+- The container host: building `api.Dockerfile` there (the model download at build time was not
+  run locally), the real wake-up time, behaviour of long streamed answers, restarts.
+- The managed database: `CREATE EXTENSION vector` as the account role, TLS parameters in the
+  URL, and whether its account role really behaves like the emulated one.
+- Qdrant Cloud: read-only keys on the free cluster, and the version offered.
+- Managed Redis with a single database, managed RabbitMQ over TLS, object storage with the
+  classic checksum setting.
+- An external model: the model id, its limits and the over-limit path.
+- Any real browser against the real site. A public URL does not exist.
+
+## 8. Staying alive, and backup
+
+| Risk | Consequence | Mitigation |
+|---|---|---|
+| Vector cluster unused for a week | suspended; deleted after four weeks | a scheduled outside check that asks one question weekly (`verify_demo.mjs` does) |
+| Broker unused for two months | instance deleted | the readiness check opens a connection; confirm that this counts as use |
+| Redis idle 30 days | archived | any visitor entry uses it |
+| Container host asleep | first request takes about a minute | disclosed on the site; an uptime monitor can keep it awake within the monthly hours |
+| Model provider limit | HTTP 429 | the app shows retrieved passages; a daily ceiling is set on the API |
+| Provider withdraws its free plan | that part stops | this file and `render.yaml` are the whole configuration; nothing is locked in |
+
+Backup: the sample data is in this repository, so a lost demo is rebuilt by repeating section 6.
+Visitor accounts and their questions are not backed up and may be deleted at any time. Remove
+them by creating a new, empty database and seeding again.
+
+## 9. Rehearsing it yourself
+
+```bash
+node --test deploy/cloud-demo/pages/worker.test.mjs
+cd frontend && npm run build && node ../deploy/cloud-demo/pages/assemble.mjs dist && cd ..
+# with ORBYTE_API_ORIGIN, ORBYTE_EDGE_KEY, ... in the environment (pages.env.example):
+node deploy/cloud-demo/pages/local-server.mjs --dist frontend/dist --port 8790
+node deploy/cloud-demo/verify_demo.mjs http://127.0.0.1:8790
+```
+
+`local-server.mjs` is a stand-in for Pages on `127.0.0.1` only. It is not a way to host the demo.

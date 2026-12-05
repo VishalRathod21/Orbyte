@@ -12,6 +12,7 @@ import { useRuntime } from "@/auth/RuntimeContext";
 import { CenteredCard } from "@/components/CenteredCard";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
+import { isPublicDemo, PUBLIC_DEMO_ENTRY } from "@/lib/publicDemo";
 import { safeNext } from "@/lib/safeRedirect";
 import { FormError } from "./FormError";
 import { loginSchema, type LoginValues } from "./schemas";
@@ -53,6 +54,26 @@ export function LoginPage() {
 
   const signupHref = next ? `/signup?next=${encodeURIComponent(next)}` : "/signup";
   const busy = isSubmitting || succeeded;
+
+  // The public demo has no accounts to sign in to: its edge refuses sign-in. Say so, and point
+  // to the entry page instead of showing a form that cannot work.
+  if (isPublicDemo()) {
+    return (
+      <CenteredCard title="This is the public demo">
+        <p className="text-body text-fg-muted">
+          Sign-in is switched off here. The demo gives every visitor a temporary read-only account,
+          with no e-mail address and no password.
+        </p>
+        <a
+          href={PUBLIC_DEMO_ENTRY}
+          className="mt-4 inline-flex items-center gap-1 font-medium text-accent hover:underline"
+        >
+          Try the read-only demo
+          <ChevronRight className="size-4" aria-hidden="true" />
+        </a>
+      </CenteredCard>
+    );
+  }
 
   return (
     <CenteredCard title="Sign in to your workspace">

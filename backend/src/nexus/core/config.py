@@ -239,6 +239,11 @@ class Settings(BaseSettings):
     # --- Observability (Phase 4; ADR-0043). Bearer token for GET /metrics. Unset: the endpoint
     # is open locally and answers 404 in staging and production (never open by accident).
     metrics_token: SecretStr | None = None
+    # --- Edge key (cloud demo). When set, every request except GET /healthz must carry it in
+    # the X-Nexus-Edge-Key header, so the API answers only the reverse proxy that holds the key.
+    # For hosts where the API has its own public address next to the proxy's: without it, a
+    # caller going around the proxy could send its own X-Forwarded-For. Unset: no check.
+    edge_key: SecretStr | None = None
     # Local Ollama server (G2.7; ADR-0030). http:// on a local host only: `ollama` (the Compose
     # service on the no-egress llm_net), localhost, 127.0.0.1 or [::1]. Unset = ollama routes 503.
     llm_ollama_url: str | None = None
@@ -445,6 +450,8 @@ class Settings(BaseSettings):
             key: SecretStr | None = getattr(self, f"llm_{name}_api_key")
             if key is not None and len(key.get_secret_value().encode()) < MIN_LLM_KEY_BYTES:
                 raise ValueError(f"{var}_API_KEY must be at least {MIN_LLM_KEY_BYTES} bytes")
+        if self.edge_key is not None and len(self.edge_key.get_secret_value().encode()) < 32:
+            raise ValueError("NEXUS_EDGE_KEY must be at least 32 bytes")
 
     def _validate_embedding(self) -> None:
         provider = self.embedding_provider
