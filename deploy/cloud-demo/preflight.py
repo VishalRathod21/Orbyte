@@ -7,10 +7,13 @@ Both files are plain ``NAME=value`` lists that you keep outside the repository
 is ever printed: every line of output names settings only.
 
 The check fails closed. A setting this file does not know is a failure, because nobody has
-reviewed what it does to a read-only public demo. So is anything that would switch on a model
-route: no free provider serves the one approved model (deploy/cloud-demo/README.md, "Answers"),
-so the demo serves retrieved passages only until the owner approves a route and this file is
-changed with it.
+reviewed what it does to a read-only public demo.
+
+The demo is retrieval-only, and this check enforces it: any setting whose name looks like
+inference configuration (a model, a route, a provider key) is refused, on the API and on the
+site. No free provider serves the one approved model (SETUP.md, section 2), so the demo returns
+retrieved passages with citations and generates no answer, until the owner approves a route and
+this file is changed with it.
 
 ``--seeding`` accepts NEXUS_SIGNUP_ENABLED=true, which is needed only while seed_demo.py creates
 the workspace. Run the check again without it before the site is published.
@@ -59,20 +62,28 @@ API_REQUIRED = [
     "NEXUS_JWT_KEY_ID",
     "NEXUS_JWT_SIGNING_KEY",
 ]
-API_OPTIONAL = ["NEXUS_LOG_LEVEL", "NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE"]
+API_OPTIONAL = ["NEXUS_LOG_LEVEL"]
+# Retrieval-only: any name that looks like inference configuration is refused, on the API and on
+# the site, whether or not Orbyte would read it. (NEXUS_EMBEDDING_THREADS is retrieval, not
+# inference: the embedding model is built into the image and runs locally.)
+INFERENCE_NAME = re.compile(
+    r"LLM|MODEL|RAG_|JUDGE|INFERENCE|GROQ|GEMINI|OPENAI|ANTHROPIC|MISTRAL|COHERE|OLLAMA|"
+    r"OPENROUTER|TOGETHER|HUGGINGFACE|HF_TOKEN|WORKERS_AI",
+)
+RETRIEVAL_ONLY = "retrieval-only: no inference provider or model may be configured"
 # Named so that the message can say why. Every other unknown name is refused as well.
 API_FORBIDDEN = {
-    "NEXUS_LLM_GROQ_API_KEY": "a model route (no approved route exists)",
-    "NEXUS_LLM_GEMINI_API_KEY": "a model route (no approved route exists)",
-    "NEXUS_LLM_OLLAMA_URL": "a model route (no approved route exists)",
-    "NEXUS_LLM_MODELS_FILE": "a model route (no approved route exists)",
-    "ORBYTE_LLM_MODELS_TOML": "a model route (no approved route exists)",
-    "NEXUS_RAG_MODEL_ALIAS": "a model route (no approved route exists)",
-    "NEXUS_JUDGE_MODEL_ALIAS": "a model route (no approved route exists)",
     "NEXUS_MCP_SERVERS_FILE": "tool servers",
     "NEXUS_DATABASE_MIGRATION_URL": "the schema owner's credentials on a public host",
     "NEXUS_PURGE_DATABASE_URL": "the purge role's credentials on a public host",
     "NEXUS_EMBEDDING_PROVIDER": "the image sets it; the fake provider must never be chosen",
+    "PGSSLROOTCERT": "the image sets it to the public certificate authorities; do not override",
+    "PGSSLMODE": "TLS for the database is set in NEXUS_DATABASE_URL only",
+    "SSL_CERT_FILE": "the image's public certificate authorities must not be replaced",
+    "SSL_CERT_DIR": "the image's public certificate authorities must not be replaced",
+    "AWS_CA_BUNDLE": "the image's public certificate authorities must not be replaced",
+    "REQUESTS_CA_BUNDLE": "the image's public certificate authorities must not be replaced",
+    "PYTHONHTTPSVERIFY": "certificate verification must not be switched off",
 }
 PAGES_REQUIRED = [
     "ORBYTE_API_ORIGIN",
@@ -109,7 +120,7 @@ def read_env(path: Path, report: Report, label: str) -> dict[str, str]:
     values: dict[str, str] = {}
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         report.check(f"{label}: the file can be read", False, "cannot open it")
         return values
     for number, raw in enumerate(text.splitlines(), start=1):
@@ -165,15 +176,15 @@ def _site_origin(value: str) -> str | None:
 
 def check_api(env: dict[str, str], report: Report, *, seeding: bool) -> None:
     known = set(API_REQUIRED) | set(API_OPTIONAL)
+    inference = sorted(name for name in env if INFERENCE_NAME.search(name))
     for name in sorted(env):
-        if name in API_FORBIDDEN:
+        if name in inference:
+            report.check(f"api: {name} is not set", False, RETRIEVAL_ONLY)
+        elif name in API_FORBIDDEN:
             report.check(f"api: {name} is not set", False, API_FORBIDDEN[name])
         elif name not in known:
             report.check(f"api: {name} is a reviewed setting", False, "not reviewed for the demo")
-    report.check(
-        "api: no model route is configured (passages only)",
-        not any(name in env for name in API_FORBIDDEN if "model route" in API_FORBIDDEN[name]),
-    )
+    report.check("api: retrieval-only, no inference provider or model is configured", not inference)
     for name in API_REQUIRED:
         value = env.get(name, "")
         if not report.check(f"api: {name} is set", bool(value)):
@@ -195,12 +206,6 @@ def check_api(env: dict[str, str], report: Report, *, seeding: bool) -> None:
     if "NEXUS_LOG_LEVEL" in env:
         level_ok = env["NEXUS_LOG_LEVEL"] in {"INFO", "WARNING", "ERROR"}
         report.check("api: NEXUS_LOG_LEVEL is INFO, WARNING or ERROR (never DEBUG)", level_ok)
-    if "NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE" in env:
-        ceiling = env["NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE"]
-        report.check(
-            "api: NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE is a number up to 1000",
-            ceiling.isdigit() and 0 < int(ceiling) <= 1000,
-        )
 
     origin = _site_origin(env.get("NEXUS_AUTH_ALLOWED_ORIGINS", ""))
     report.check(
@@ -218,9 +223,15 @@ def check_api(env: dict[str, str], report: Report, *, seeding: bool) -> None:
         user == "nexus_app" and password,
         "the runtime role only: never the account role, nexus_owner or nexus_purge",
     )
+    # Exactly ssl=verify-full, once, and no other TLS parameter. `ssl` is the asyncpg driver's
+    # name for it: libpq's `sslmode` is not read by this driver and would leave the connection
+    # unverified. Anything weaker (require, verify-ca, prefer, allow, disable) is refused: require
+    # encrypts without checking who the server is. The image's start script enforces the same.
+    tls_parameters = sorted(name for name in query if name.startswith("ssl") or "tls" in name)
     report.check(
-        "api: NEXUS_DATABASE_URL requires TLS (ssl=require or stricter)",
-        query.get("ssl", [""])[0] in {"require", "verify-ca", "verify-full"},
+        "api: NEXUS_DATABASE_URL verifies the server (exactly ?ssl=verify-full, nothing weaker)",
+        query.get("ssl", []) == ["verify-full"] and tls_parameters == ["ssl"],
+        "the database's certificate and host name must be verified; ssl=require is not accepted",
     )
     report.check(
         "api: NEXUS_DATABASE_URL uses the direct endpoint, not a pooled one",
@@ -266,9 +277,15 @@ def check_api(env: dict[str, str], report: Report, *, seeding: bool) -> None:
 
 
 def check_pages(env: dict[str, str], report: Report) -> None:
+    inference = sorted(name for name in env if INFERENCE_NAME.search(name))
     for name in sorted(env):
-        if name not in PAGES_REQUIRED:
+        if name in inference:
+            report.check(f"site: {name} is not set", False, RETRIEVAL_ONLY)
+        elif name not in PAGES_REQUIRED:
             report.check(f"site: {name} is a reviewed setting", False, "not reviewed for the demo")
+    report.check(
+        "site: retrieval-only, no inference provider or model is configured", not inference
+    )
     for name in PAGES_REQUIRED:
         value = env.get(name, "")
         if report.check(f"site: {name} is set", bool(value)):

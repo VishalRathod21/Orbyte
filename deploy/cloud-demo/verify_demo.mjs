@@ -114,6 +114,14 @@ async function main() {
   const entry = await fetch(`${site}/try-demo`);
   const entryHtml = await entry.text();
   check("entry page has no script and no inline style", entry.status === 200 && !/<script|style=|<style/i.test(entryHtml));
+  const entryCss = await fetch(`${site}/try-demo.css`);
+  check("entry page's stylesheet is served as CSS (the site output was assembled)",
+    entryCss.status === 200 && /^text\/css/.test(entryCss.headers.get("content-type") ?? ""),
+    `status ${entryCss.status}, ${entryCss.headers.get("content-type")}`);
+  check("entry page says the demo is retrieval-only and that no answer is generated",
+    /retrieval-only/.test(entryHtml) && entryHtml.includes("Answer not generated — no inference model configured"));
+  check("entry page does not suggest that a model provider writes answers",
+    !/external model provider|answers, when available|written by/i.test(entryHtml));
   const foreign = await fetch(`${site}/try-demo/session`, {
     method: "POST", redirect: "manual", headers: { Origin: "https://attacker.example", "Sec-Fetch-Site": "cross-site" },
   });
@@ -171,14 +179,21 @@ async function main() {
       body: JSON.stringify({ question: "When does the Larkspur depot open on Saturdays?" }),
     }).then(async (r) => ({ status: r.status, type: r.headers.get("content-type") ?? "", text: await r.text() })));
   const events = [...stream.text.matchAll(/^event: (\w+)/gm)].map((m) => m[1]);
-  check("the answer arrives as an event stream", stream.status === 200 && /event-stream/.test(stream.type) && events.includes("answer"),
+  check("the result arrives as an event stream", stream.status === 200 && /event-stream/.test(stream.type) && events.includes("answer"),
     `events: ${[...new Set(events)].join(", ") || stream.text.slice(0, 120)}`);
   const answerData = /^event: answer\ndata: (.*)$/m.exec(stream.text)?.[1];
   let answer = null;
   try { answer = JSON.parse(answerData ?? "null"); } catch { /* reported below */ }
   const citations = answer?.result?.citations ?? [];
-  check("the answer cites the handbook", citations.some((c) => c.filename === "depot-handbook.md"),
+  check("the retrieved passages cite the handbook", citations.some((c) => c.filename === "depot-handbook.md"),
     `status ${answer?.result?.answer?.status}, ${citations.length} passages`);
+  // Retrieval-only is part of what the demo promises: a generated answer here means a model
+  // route was configured, which the prepared demo must not have.
+  const outcome = answer?.result?.answer ?? {};
+  check("retrieval-only: no answer is generated, because no inference model is configured",
+    outcome.status === "not_generated" && outcome.reason === "no_model_configured" && !outcome.text
+      && !outcome.generation,
+    `status ${outcome.status}, reason ${outcome.reason}`);
   await timed("ask again (model loaded)", () => post(`/v1/conversations/${conversation.id}/messages`, { question: "What is the hotel limit in 2026?" }).then((r) => r.text()));
 
   // ----------------------------------------------------------------- what must be refused

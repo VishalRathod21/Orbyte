@@ -186,7 +186,9 @@ describe("answer states", () => {
     const { user } = renderApp("/w/acme/ask", w);
     await askQuestion(user, "One?");
     expect(
-      await within(await turn("One?")).findByText("No answer model is configured"),
+      await within(await turn("One?")).findByText(
+        "Answer not generated — no inference model configured",
+      ),
     ).toBeInTheDocument();
     w.server.rag.script = [
       answered({

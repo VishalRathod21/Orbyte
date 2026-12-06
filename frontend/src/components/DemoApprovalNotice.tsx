@@ -6,15 +6,21 @@
  * clearly labelled, pre-recorded demonstration made on the large-memory workstation profile
  * (qwen3:14b). The web build takes no environment (deploy/docker/web.Dockerfile), so the notice
  * is worded to be true wherever it is served: it speaks about the public demo by name.
+ *
+ * The read-only cloud demo (deploy/cloud-demo) is a different profile: no inference model runs
+ * there at all. Its edge marks every page (lib/publicDemo), and on a marked page the notice says
+ * that instead, and names no model as running. The recording and its link are the same.
  */
 import { Info } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { isPublicDemo } from "@/lib/publicDemo";
 
 /** Served from frontend/public/demo/ (same origin; the CSP allows media from 'self'). */
 export const APPROVAL_DEMO_URL = "/demo/approval-demonstration.webm";
 export const APPROVAL_DEMO_RECORDED = "4 December 2026";
 
 export function DemoApprovalNotice({ className }: { className?: string }) {
+  const cloudDemo = isPublicDemo();
   return (
     <aside
       role="note"
@@ -27,12 +33,22 @@ export function DemoApprovalNotice({ className }: { className?: string }) {
       <Info className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
       <div className="flex flex-col gap-1.5">
         <p className="font-semibold">Approvals are not available live in the public demo.</p>
-        <p className="text-fg-muted">
-          The public demo runs only the small llama3.2:3b model, which cannot drive tool-using
-          agents, and it has no tools that require approval. The approval workflow is shown in a
-          pre-recorded demonstration made on a large-memory workstation with qwen3:14b, using sample
-          data.
-        </p>
+        {cloudDemo ? (
+          <p className="text-fg-muted">
+            No inference model runs in this public demo. It is retrieval-only: a question returns
+            the relevant passages with their citations, and no agent runs, no tool is called and
+            nothing waits for approval here. The approval workflow is shown in a pre-recorded
+            walkthrough made on a separate workstation, using sample data. It is not a live run of
+            this demo.
+          </p>
+        ) : (
+          <p className="text-fg-muted">
+            The public demo runs only the small llama3.2:3b model, which cannot drive tool-using
+            agents, and it has no tools that require approval. The approval workflow is shown in a
+            pre-recorded demonstration made on a large-memory workstation with qwen3:14b, using
+            sample data.
+          </p>
+        )}
         <p>
           <a
             href={APPROVAL_DEMO_URL}

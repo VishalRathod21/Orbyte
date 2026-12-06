@@ -431,6 +431,33 @@ describe("approvals and agents", () => {
     ).toHaveAttribute("href", "/demo/approval-demonstration.webm");
     // Shown with an empty inbox too: the notice does not depend on the list.
     expect(await screen.findByText("Nothing is waiting for approval")).toBeInTheDocument();
+    // The standard profile keeps its explanation; the cloud demo's wording is not shown.
+    expect(note).toHaveTextContent("The public demo runs only the small llama3.2:3b model");
+    expect(note).toHaveTextContent("qwen3:14b");
+    expect(note).not.toHaveTextContent("No inference model runs");
+  });
+
+  it("says in the cloud demo that no model runs there, and never that llama3.2:3b does", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "orbyte-public-demo"; // what the cloud demo's edge puts into every page
+    meta.content = "1";
+    document.head.append(meta);
+    try {
+      const w = await world();
+      renderApp("/w/acme/agents/approvals", w);
+      const note = await screen.findByRole("note", { name: "About approvals in the public demo" });
+      expect(note).toHaveTextContent("Approvals are not available live in the public demo.");
+      expect(note).toHaveTextContent("No inference model runs in this public demo.");
+      expect(note).toHaveTextContent("It is retrieval-only");
+      expect(note).toHaveTextContent("pre-recorded walkthrough made on a separate workstation");
+      expect(
+        within(note).getByRole("link", { name: "Watch the pre-recorded approval demonstration" }),
+      ).toHaveAttribute("href", "/demo/approval-demonstration.webm");
+      expect(note).not.toHaveTextContent(/runs only/i);
+      expect(note).not.toHaveTextContent(/llama|qwen/i);
+    } finally {
+      meta.remove();
+    }
   });
 
   it("lists waiting approvals and switches to every request", async () => {

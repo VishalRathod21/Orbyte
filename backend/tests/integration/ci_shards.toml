@@ -39,6 +39,7 @@ files = [
 files = [
   "tests/integration/gateway/test_gateway_db_security.py",
   "tests/integration/test_database.py",
+  "tests/integration/test_demo_policy.py",
   "tests/integration/test_durable_schedule.py",
   "tests/integration/test_evaluation_batches.py",
   "tests/integration/test_governance.py",

@@ -25,7 +25,7 @@ GOOD_API = {
     "NEXUS_SIGNUP_ENABLED": "false",
     "NEXUS_AUTH_ALLOWED_ORIGINS": "https://orbyte-demo.pages.dev",
     "NEXUS_EDGE_KEY": EDGE,
-    "NEXUS_DATABASE_URL": "postgresql+asyncpg://nexus_app:HIDDENDB@ep-a.aws.neon.tech/demo?ssl=require",
+    "NEXUS_DATABASE_URL": "postgresql+asyncpg://nexus_app:HIDDENDB@ep-a.aws.neon.tech/demo?ssl=verify-full",
     "NEXUS_REDIS_URL": "rediss://default:HIDDENREDIS@r.upstash.io:6379/0",
     "NEXUS_CELERY_RESULT_BACKEND": (
         "rediss://default:HIDDENREDIS@r.upstash.io:6379/0?ssl_cert_reqs=required"
@@ -90,7 +90,16 @@ def test_the_rehearsed_settings_pass_and_no_value_is_printed(
     assert "HIDDEN" not in out
 
 
-API_BREAKS: list[tuple[str, dict[str, str | None], str]] = [
+Break = tuple[str, dict[str, str | None], str]
+
+
+def _weaker_tls(query: str) -> Break:
+    url = f"postgresql+asyncpg://nexus_app:HIDDENDB@ep-a.neon.tech/demo{query}"
+    name = f"database TLS weaker than verify-full: {query}"
+    return name, {"NEXUS_DATABASE_URL": url}, "verifies the server"
+
+
+API_BREAKS: list[Break] = [
     ("local environment", {"NEXUS_ENV": "local"}, "NEXUS_ENV has the rehearsed value"),
     ("sign-up left on", {"NEXUS_SIGNUP_ENABLED": "true"}, "NEXUS_SIGNUP_ENABLED is false"),
     ("insecure cookies", {"NEXUS_AUTH_COOKIE_SECURE": "false"}, "NEXUS_AUTH_COOKIE_SECURE"),
@@ -111,19 +120,37 @@ API_BREAKS: list[tuple[str, dict[str, str | None], str]] = [
     (
         "database without TLS",
         {"NEXUS_DATABASE_URL": "postgresql+asyncpg://nexus_app:HIDDENDB@ep-a.neon.tech/demo"},
-        "requires TLS",
+        "verifies the server",
     ),
+    *[
+        _weaker_tls(query)
+        for query in (
+            "?ssl=require",
+            "?ssl=verify-ca",
+            "?ssl=prefer",
+            "?ssl=allow",
+            "?ssl=disable",
+            "?ssl=true",
+            "?sslmode=verify-full",
+            "?ssl=verify-full&sslmode=disable",
+            "?ssl=verify-full&ssl=require",
+            "?ssl=require&ssl=verify-full",
+            "?ssl=verify-full&sslrootcert=/etc/other-roots.pem",
+            "?ssl=verify-full&direct_tls=false",
+            "?ssl=VERIFY-FULL",
+        )
+    ],
     (
         "database as the schema owner",
         {
-            "NEXUS_DATABASE_URL": "postgresql+asyncpg://nexus_owner:HIDDENDB@ep-a.neon.tech/demo?ssl=require"
+            "NEXUS_DATABASE_URL": "postgresql+asyncpg://nexus_owner:HIDDENDB@ep-a.neon.tech/demo?ssl=verify-full"
         },
         "signs in as nexus_app",
     ),
     (
         "pooled database endpoint",
         {
-            "NEXUS_DATABASE_URL": "postgresql+asyncpg://nexus_app:HIDDENDB@ep-a-pooler.neon.tech/demo?ssl=require"
+            "NEXUS_DATABASE_URL": "postgresql+asyncpg://nexus_app:HIDDENDB@ep-a-pooler.neon.tech/demo?ssl=verify-full"
         },
         "direct endpoint",
     ),
@@ -170,13 +197,21 @@ API_BREAKS: list[tuple[str, dict[str, str | None], str]] = [
         {"NEXUS_S3_BUCKET": "change-me"},
         "NEXUS_S3_BUCKET is not a placeholder",
     ),
-    ("a model key", {"NEXUS_LLM_GROQ_API_KEY": "g" * 40}, "no model route is configured"),
+    ("a model key", {"NEXUS_LLM_GROQ_API_KEY": "g" * 40}, "retrieval-only"),
     (
         "a model routes text",
         {"ORBYTE_LLM_MODELS_TOML": "[[models]]"},
-        "no model route is configured",
+        "retrieval-only",
     ),
-    ("an answer alias", {"NEXUS_RAG_MODEL_ALIAS": "demo"}, "no model route is configured"),
+    ("an answer alias", {"NEXUS_RAG_MODEL_ALIAS": "demo"}, "retrieval-only"),
+    ("a model ceiling", {"NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE": "400"}, "retrieval-only"),
+    ("a local model server", {"NEXUS_LLM_OLLAMA_URL": "http://ollama:11434"}, "retrieval-only"),
+    ("a models file", {"NEXUS_LLM_MODELS_FILE": "/etc/models.toml"}, "retrieval-only"),
+    ("a judge model", {"NEXUS_JUDGE_MODEL_ALIAS": "judge"}, "retrieval-only"),
+    ("a Gemini key", {"NEXUS_LLM_GEMINI_API_KEY": "g" * 40}, "retrieval-only"),
+    ("another vendor's key", {"OPENAI_API_KEY": "o" * 40}, "retrieval-only"),
+    ("a provider address", {"OLLAMA_HOST": "http://ollama:11434"}, "retrieval-only"),
+    ("an external-inference switch", {"NEXUS_EXTERNAL_INFERENCE": "true"}, "retrieval-only"),
     (
         "tool servers",
         {"NEXUS_MCP_SERVERS_FILE": "/etc/tools.toml"},
@@ -197,6 +232,18 @@ API_BREAKS: list[tuple[str, dict[str, str | None], str]] = [
         {"NEXUS_SOMETHING_NEW": "1"},
         "NEXUS_SOMETHING_NEW is a reviewed setting",
     ),
+    (
+        "a replaced certificate bundle",
+        {"PGSSLROOTCERT": "/etc/other-roots.pem"},
+        "PGSSLROOTCERT is not set",
+    ),
+    (
+        "a replaced system bundle",
+        {"SSL_CERT_FILE": "/etc/other-roots.pem"},
+        "SSL_CERT_FILE is not set",
+    ),
+    ("verification switched off", {"PYTHONHTTPSVERIFY": "0"}, "PYTHONHTTPSVERIFY is not set"),
+    ("a second place for the TLS mode", {"PGSSLMODE": "require"}, "PGSSLMODE is not set"),
     ("one secret used twice", {"NEXUS_CSRF_SECRET": EDGE}, "all differ"),
 ]
 
@@ -247,6 +294,8 @@ PAGES_BREAKS: list[tuple[str, dict[str, str | None], str]] = [
         "ORBYTE_DEMO_HOST_PASSWORD is set",
     ),
     ("unknown site setting", {"ORBYTE_DEBUG": "1"}, "ORBYTE_DEBUG is a reviewed setting"),
+    ("a model key on the site", {"ORBYTE_GROQ_API_KEY": "g" * 40}, "retrieval-only"),
+    ("a model name on the site", {"ORBYTE_MODEL": "llama"}, "retrieval-only"),
     ("host password reused", {"ORBYTE_DEMO_HOST_PASSWORD": "c" * 40}, "not reused"),
 ]
 
@@ -304,12 +353,35 @@ def test_the_examples_and_the_host_blueprint_name_exactly_the_reviewed_settings(
         return {line.split("=", 1)[0] for line in lines if line[:1].isalpha() and "=" in line}
 
     reviewed = set(preflight.API_REQUIRED) | set(preflight.API_OPTIONAL)
-    assert names(CLOUD / "api.env.example") == reviewed - {
-        "NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE"
-    }
+    assert not [name for name in reviewed if preflight.INFERENCE_NAME.search(name)]
+    assert names(CLOUD / "api.env.example") == reviewed
     assert names(CLOUD / "pages.env.example") == set(preflight.PAGES_REQUIRED)
     blueprint = (CLOUD / "render.yaml").read_text(encoding="utf-8")
     keys = {line.split("key:", 1)[1].strip() for line in blueprint.splitlines() if "- key:" in line}
-    assert keys == reviewed - {"NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE"}
+    assert keys == reviewed
+    assert not [key for key in keys if preflight.INFERENCE_NAME.search(key)]
+    # Strict where it matters: production, sign-up off, read-only vector key, liveness only.
+    for line in (
+        "key: NEXUS_ENV\n        value: production",
+        'key: NEXUS_SIGNUP_ENABLED\n        value: "false"',
+        "key: NEXUS_QDRANT_ACCESS\n        value: read_only",
+        'key: NEXUS_AUTH_COOKIE_SECURE\n        value: "true"',
+        "healthCheckPath: /healthz",
+        "autoDeploy: false",
+    ):
+        assert line in blueprint, line
     assert "ssl_cert_reqs=required" in blueprint
     assert "plan: free" in blueprint
+
+
+def test_the_summary_reports_retrieval_only_and_an_unreadable_file_is_refused(
+    preflight: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out = _run(preflight, tmp_path, capsys, GOOD_API, GOOD_PAGES)
+    assert code == 0
+    assert "ok    api: retrieval-only, no inference provider or model is configured" in out
+    assert "ok    site: retrieval-only, no inference provider or model is configured" in out
+    unreadable = tmp_path / "unreadable.env"
+    unreadable.write_bytes(bytes([0xFF, 0xFE, 0x00]) + b"NEXUS_EDGE_KEY=" + bytes([0xFF]))
+    assert preflight.main(["--api-env", str(unreadable), "--pages-env", str(unreadable)]) == 1
+    assert "the file can be read" in capsys.readouterr().out

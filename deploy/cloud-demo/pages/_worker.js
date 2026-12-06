@@ -423,7 +423,7 @@ function entryPage(method, env, status, message, retryAfter) {
   <body>
     <main>
       <h1>Orbyte read-only demo</h1>
-      <p class="lead">Ask questions about a small set of public sample documents and check every answer against the passages it cites.</p>
+      <p class="lead">Ask questions about a small set of public sample documents and read the passages Orbyte retrieves for them, each with its citation.</p>
       ${notice}
       <form method="post" action="${SESSION_PATH}">
         <button type="submit">Start the demo</button>
@@ -433,7 +433,8 @@ function entryPage(method, env, status, message, retryAfter) {
         <li>You get your own temporary visitor account with the viewer role. No sign-up, no e-mail address, no password.</li>
         <li>The workspace holds public sample documents only. You can read them and ask about them.</li>
         <li>Uploading documents, agents, tool calls, approvals and evaluations are switched off here. The approvals walkthrough on the home page is a labelled recording.</li>
-        <li>Answers, when available, are written by an external model provider from the sample passages. When its free daily limit is used up, you still get the retrieved passages.</li>
+        <li>This demo is retrieval-only. A question returns the relevant passages from the sample documents with their citations and trust labels. No answer is generated, because no inference model is configured: the page shows "Answer not generated — no inference model configured".</li>
+        <li>The passages are excerpts from the documents, not AI-generated text. Your question and the passages are not sent to any model provider.</li>
         <li>The server sleeps when nobody is visiting. The first request can take about a minute.</li>
         <li>Your questions are stored with your temporary account and are not shown to other visitors. Do not enter personal or confidential information.</li>
       </ul>

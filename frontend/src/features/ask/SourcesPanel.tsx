@@ -12,6 +12,7 @@ import type { CitationOut, QueryResponse } from "@/api/types";
 import { useCurrentSession } from "@/auth/SessionProvider";
 import { Badge, type StatusTone } from "@/components/ui/feedback";
 import { cn } from "@/lib/cn";
+import { isPublicDemo } from "@/lib/publicDemo";
 import { answerView, flagNote, splitCitations, TRUST_NOTE } from "./presentation";
 
 const TRUST: Record<string, { label: string; tone: StatusTone }> = {
@@ -146,7 +147,7 @@ export function SourcesPanel({
       </p>
     );
   }
-  const view = answerView(response);
+  const view = answerView(response, { publicDemo: isPublicDemo() });
   const { cited, others } = splitCitations(response);
   const evidence = view.sources === "evidence";
   const { retrieval } = response;

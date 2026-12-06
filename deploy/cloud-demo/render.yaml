@@ -35,7 +35,10 @@ services:
       # Only the site's worker holds this key; without it the API answers 403 to everyone.
       - key: NEXUS_EDGE_KEY
         sync: false
-      # postgresql+asyncpg://nexus_app:...@<direct host, not the pooled one>/<db>?ssl=require
+      # postgresql+asyncpg://nexus_app:...@<direct host, not the pooled one>/<db>?ssl=verify-full
+      # Exactly that ending: the certificate chain and host name of the database are verified
+      # against the public authorities in the image (PGSSLROOTCERT, set by the image; do not
+      # set it here). The API refuses to start with anything weaker, ssl=require included.
       - key: NEXUS_DATABASE_URL
         sync: false
       # rediss://default:...@<host>:6379/0  (the free Redis has one database: both use /0)

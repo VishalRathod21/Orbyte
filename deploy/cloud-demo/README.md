@@ -1,8 +1,9 @@
 # Orbyte read-only cloud demo
 
-A reduced, read-only public demo of Orbyte that costs nothing and needs no payment card:
-visitors ask questions about eight public sample documents and check every answer against the
-passages it cites. It is **not** the complete product and does not pretend to be.
+A reduced, read-only, retrieval-only public demo of Orbyte that costs nothing and needs no
+payment card: visitors ask questions about eight public sample documents and read the passages
+Orbyte retrieves for them, each with its citation. No answer is generated. It is **not** the
+complete product and does not pretend to be.
 
 **Status: prepared and rehearsed on one machine. Not deployed.** No provider account exists yet.
 Section 7 lists exactly what has and has not been validated.
@@ -39,7 +40,7 @@ passes the session cookies to the browser. Every visitor has an own account; not
 | Allowed | Refused |
 |---|---|
 | read the sample documents and their trust labels | uploading, deleting or re-screening documents |
-| ask questions, stream answers, open cited passages | agents, tool calls, approvals, evaluations |
+| ask questions and read the retrieved passages with their citations (no generated answer) | agents, tool calls, approvals, evaluations |
 | own conversations: create, rename, delete | sign-in, sign-up, password change, API keys |
 | | member and invitation lists (they contain addresses) |
 | | workspace settings, audit log, direct model calls |
@@ -49,10 +50,12 @@ Enforced twice: the worker passes only an allow-list of API calls
 role's permissions as always. The API accepts requests only with the edge key
 (`NEXUS_EDGE_KEY`), so it cannot be used around the worker.
 
-**Disclosed on the site** (entry page and in-app banner): sample documents only; uploads, agents
-and approvals are off; answers may come from an external provider (worded as a possibility: none
-is configured, see "Answers"); the server sleeps and wakes in about a minute; do not enter
-personal information; the approvals walkthrough is a recording.
+**Disclosed on the site** (entry page, in-app banner and the Ask page itself): sample documents
+only; uploads, agents and approvals are off; the demo is retrieval-only and generates no answer;
+the server sleeps and wakes in about a minute; do not enter personal information; the approvals
+walkthrough is a recording. Every question shows the heading
+"Answer not generated — no inference model configured" above the retrieved passages, which are
+described as excerpts from the documents, not as an AI-generated answer.
 
 **Three layers keep it read-only.** The worker's allow-list; the viewer role in the API; and the
 workspace's own policy, which `seed_demo.py` sets and reads back: agents and tools are switched
@@ -60,11 +63,18 @@ off for the workspace whoever asks. The worker also hands a session to the brows
 the API has confirmed it is a viewer of the demo workspace and of nothing else; otherwise the
 visitor gets an error page and no cookie.
 
+That agents and tools are refused **because of these controls and not because no model is
+configured** is tested separately (`backend/tests/integration/test_demo_policy.py`): the test
+workspace has a working model and working tool servers, runs succeed, and then a viewer is
+refused by authorization and every role by the policy `seed_demo.py` applies, with the refusal
+naming the policy whether or not a model is available.
+
 **Answers.** The only model approved for a public Orbyte demo is Llama 3.2 3B. On 2026-12-06 no
 free provider served it (SETUP.md, section 2, with sources): the demo therefore runs **without a
 model**. A question returns the retrieved passages with their citations and trust labels, and
-the answer is marked as not generated. `preflight.py` refuses settings that configure a model
-route, and `render.yaml` has none. Nothing is sent to any external inference provider, and the
+the answer is marked as not generated. `preflight.py` refuses every setting that looks like
+inference configuration, `render.yaml` has none, and `verify_demo.mjs` fails if an answer is
+generated. Nothing is sent to any external inference provider, and the
 workspace's external-inference opt-in stays off. A different model needs the owner's decision
 and a change to `preflight.py`, `render.yaml` and this section.
 
@@ -100,7 +110,7 @@ provider.
 | `../postgres/bootstrap-managed.sql`, `-finish.sql` | database roles without a superuser |
 | `transfer_schema.py` | moves a migrated, empty schema to the managed database |
 | `seed_demo.py`, `samples/` | workspace, demo host, sample documents, inference opt-in |
-| `verify_demo.mjs` | 44 outside-in checks of a running demo |
+| `verify_demo.mjs` | 48 outside-in checks of a running demo, among them that it is retrieval-only |
 
 ## 5. Database: why the migrations run elsewhere
 
@@ -138,19 +148,22 @@ Nothing here has been done. Each step that touches a provider needs the owner.
 2. **Secrets** on a laptop, outside the repository: `uv run --project backend python
    scripts/generate_env.py --output <folder>/secrets.env` gives the CSRF secret and the JWT key.
    Generate the edge key and the two demo passwords separately (32+ random bytes each).
-3. **Database**: section 5. Use the provider's direct endpoint, not the pooled one.
+3. **Database**: section 5. Use the provider's direct endpoint, not the pooled one, and
+   verify its certificate from the laptop too (`?sslmode=verify-full&sslrootcert=system`).
 4. **Vector store**: create an admin key (laptop only) and a read-only key (API).
 5. **API**: create the service from `render.yaml` with `NEXUS_SIGNUP_ENABLED=true` for now.
    Check `https://<api>/healthz` answers and `https://<api>/readyz` answers 403.
 6. **Seed**, from the laptop: start the two workers against the cloud services
    (`nexus worker --queues=ingest,ingest_bulk --pool=threads --concurrency=1` with the admin
-   vector key, and `nexus worker --queues=default,evals`), run `seed_demo.py --signup`, stop the
+   vector key, and `nexus worker --queues=default,evals`; both with
+   `PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt`, or they refuse the database), run `seed_demo.py --signup`, stop the
    workers, set `NEXUS_SIGNUP_ENABLED=false` on the API and redeploy it.
 7. **Site**: a Pages project on this repository; build command
    `cd frontend && npm ci && npm run build && node ../deploy/cloud-demo/pages/assemble.mjs dist`,
    output directory `frontend/dist`; settings from `pages.env.example`.
 8. **Verify from outside**: `node deploy/cloud-demo/verify_demo.mjs https://<site>` with
-   `ORBYTE_VERIFY_API_URL=https://<api>`. All 44 checks must pass before the link is published.
+   `ORBYTE_VERIFY_API_URL=https://<api>`. Every check (48) must pass before the link is
+   published.
 9. **Keep-alive and backup**: section 8.
 
 ## 7. What has been validated, and what has not
@@ -173,7 +186,8 @@ account role; local Redis, RabbitMQ, Qdrant and an S3 server; a fake model.
 
 **Rehearsed again on 2026-12-06 in production mode** (commit after RC4): the API image started
 with `NEXUS_ENV=production` and exactly the settings of `render.yaml`, every backing service
-reachable **only over TLS** (PostgreSQL `ssl=require` with plain logins refused, `rediss://`,
+reachable **only over TLS** (PostgreSQL with plain logins refused, at that time with
+`ssl=require`, since replaced by `ssl=verify-full`; `rediss://`,
 `amqps://`, `https://` for the vector store and the object store), on new containers and a new
 database built by the procedure of section 5.
 
@@ -188,6 +202,13 @@ database built by the procedure of section 5.
 
 The certificates came from a throw-away local authority, so this does not prove that each
 provider's public certificate chain is accepted.
+
+**Found in that rehearsal and closed since:** the PostgreSQL connection was encrypted with
+`?ssl=require` but did not verify the server's certificate. The API image now requires
+`?ssl=verify-full` and verifies the certificate chain and the host name against its public
+certificate authorities; it refuses to start with anything weaker. Redis, the broker, the
+vector store and the object store already rejected an untrusted certificate. The driver's
+exact behaviour and the positive and negative tests are in SETUP.md section 5.
 
 **Not validated: needs real accounts.**
 

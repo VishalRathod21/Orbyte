@@ -19,6 +19,7 @@ import {
   flagNote,
   generationLabel,
   modelChoices,
+  NOT_GENERATED_TITLE,
   questionProblem,
   splitCitations,
 } from "./presentation";
@@ -136,6 +137,27 @@ describe("answerView covers every backend state", () => {
     // Even if a citation claims `cited`, nothing is evidence without an answer.
     expect(splitCitations(r).cited).toEqual([]);
     expect(splitCitations(r).others).toHaveLength(2);
+  });
+
+  it("no model: says exactly that, and never calls the passages an answer", () => {
+    const r = response({ status: "not_generated", text: null, reason: "no_model_configured" }, [
+      "S1",
+    ]);
+    for (const publicDemo of [false, true]) {
+      const view = answerView(r, { publicDemo });
+      expect(view.title).toBe("Answer not generated — no inference model configured");
+      expect(view.title).toBe(NOT_GENERATED_TITLE);
+      expect(view.label).toBe("Answer not generated");
+      expect(view.sources).toBe("retrieved");
+      expect(view.body).toMatch(/excerpts from the documents, not an AI-generated answer/);
+      expect(view.body).toMatch(/each with its citation/);
+    }
+    const demo = answerView(r, { publicDemo: true }).body ?? "";
+    expect(demo).toMatch(/This demo is retrieval-only/);
+    expect(demo).toMatch(/nothing was sent to a model provider/);
+    // A visitor has no operator to ask; an installation's user does.
+    expect(demo).not.toMatch(/operator/);
+    expect(answerView(r).body).toMatch(/An operator can configure a model route/);
   });
 });
 

@@ -68,9 +68,10 @@ export function Banners() {
     <>
       {isPublicDemo() && !demoDismissed ? (
         <Banner icon={<Info />} onDismiss={() => setDemoDismissed(true)}>
-          Public read-only demo: public sample documents only. Uploads, agents and approvals are
-          switched off, and answers may come from an external model provider. Don&apos;t enter
-          personal or confidential information.
+          Public read-only demo: public sample documents only. It is retrieval-only: a question
+          returns the relevant passages with their citations, and no answer is generated, because no
+          inference model is configured. Uploads, agents and approvals are switched off. Don&apos;t
+          enter personal or confidential information.
         </Banner>
       ) : null}
       {!online ? (

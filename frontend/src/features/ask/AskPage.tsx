@@ -42,6 +42,7 @@ import { useRetryCountdown } from "@/features/auth/useRetryCountdown";
 import { useDocument } from "@/features/knowledge/queries";
 import { useUploads } from "@/features/knowledge/UploadProvider";
 import { cn } from "@/lib/cn";
+import { isPublicDemo } from "@/lib/publicDemo";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { parseAnswer, type Inline } from "./answerText";
 import { useAsk, useModels } from "./AskProvider";
@@ -310,7 +311,7 @@ function DoneTurn({
 }) {
   const toast = useToast();
   const uploads = useUploads();
-  const view = answerView(response);
+  const view = answerView(response, { publicDemo: isPublicDemo() });
   const { cited } = splitCitations(response);
   const { answer } = response;
   const quality = models?.find((m) => m.tier === "quality" && m.available);
@@ -606,6 +607,7 @@ export function AskPage() {
   const [aboutNotice, setAboutNotice] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const base = `/w/${me.tenant.slug}`;
+  const publicDemo = isPublicDemo();
 
   // ---- "Ask about this document" (?about=<document id>) ----
   const aboutParam = params.get("about");
@@ -726,7 +728,11 @@ export function AskPage() {
             <EmptyState
               icon={<MessageSquareText />}
               title="Ask your documents"
-              body="Answers come only from this workspace's documents, and show the passages they rely on. Questions and answers are saved in a conversation only you can see, and follow-up questions take earlier answers into account."
+              body={
+                publicDemo
+                  ? "This demo is retrieval-only. Ask a question to see the passages Orbyte finds in the sample documents, each with its citation. No answer is generated, because no inference model is configured. Your questions are saved in a conversation only you can see."
+                  : "Answers come only from this workspace's documents, and show the passages they rely on. Questions and answers are saved in a conversation only you can see, and follow-up questions take earlier answers into account."
+              }
               secondary={
                 <Link to={`${base}/knowledge`} className={buttonVariants({ variant: "secondary" })}>
                   Open Knowledge Base
@@ -925,7 +931,8 @@ export function AskPage() {
               className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-caption font-normal text-fg-subtle"
             >
               <span>
-                Enter to send · Shift+Enter for a new line · answers are saved to your conversation
+                Enter to send · Shift+Enter for a new line · {publicDemo ? "questions" : "answers"}{" "}
+                are saved to your conversation
               </span>
               {turns.length > 0 && !pending ? (
                 <button

@@ -72,3 +72,57 @@ def test_the_licence_documents_in_the_build_contexts_are_the_repository_ones() -
         text = dockerfile.read_text(encoding="utf-8")
         assert "COPY --chmod=0444 LICENSE NOTICE /usr/share/doc/orbyte/" in text, dockerfile.name
         assert 'org.opencontainers.image.licenses="Apache-2.0"' in text, dockerfile.name
+
+
+def test_the_cloud_image_verifies_the_database_certificate_and_nothing_else_changes() -> None:
+    """PostgreSQL TLS in the cloud demo: full verification against the image's public roots,
+    enforced by the start script, with no private authority baked in. The standard image, which
+    talks to its database on a private network, is not touched."""
+    standard = STANDARD.read_text(encoding="utf-8")
+    cloud = CLOUD.read_text(encoding="utf-8")
+    stage = cloud[cloud.index("FROM runtime AS cloud-demo") :]
+
+    assert "ENV PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt\n" in stage
+    # The build itself checks that the package and a real bundle are there.
+    assert "ca-certificates | grep -q '^install ok installed$'" in stage
+    assert "grep -c 'BEGIN CERTIFICATE' \"$PGSSLROOTCERT\"" in stage
+    # The roots come from the base image's package: nothing is copied in or downloaded.
+    for line in stage.splitlines():
+        if line.startswith(("COPY", "ADD")):
+            assert not any(word in line for word in (".crt", ".pem", ".cer", "tls", "certs")), line
+    assert "update-ca-certificates" not in stage
+    assert "BEGIN CERTIFICATE-----\n" not in cloud
+
+    script = stage[stage.index("#!/bin/sh") : stage.index("\nSCRIPT\n")]
+    assert script.index("ssl=verify-full") < script.index("exec nexus api")
+    assert script.index("PGSSLROOTCERT") < script.index("exec nexus api")
+    assert "exit 78" in script
+    for weaker in ("ssl=require", "verify-ca", "ssl=prefer", "sslmode=require"):
+        assert weaker not in script, weaker  # no accepted alternative is spelled out anywhere
+    # The script names settings; it never echoes the address.
+    messages = [line.split('refuse "', 1)[1] for line in script.splitlines() if 'refuse "' in line]
+    assert len(messages) >= 5
+    for message in messages:
+        assert "$" not in message, message  # fixed text: no variable is expanded into it
+    echoes = [line for line in script.splitlines() if line.strip().startswith("echo")]
+    assert echoes == ['    echo "orbyte-cloud-api: refusing to start: $1" >&2']
+
+    # Unchanged elsewhere: the standard image and the shared part know nothing of this.
+    assert "PGSSLROOTCERT" not in standard
+    assert "verify-full" not in standard
+    shared = standard[
+        standard.index("ARG PYTHON_IMAGE=") : standard.index("# Non-root; compatible with")
+    ]
+    assert "PGSSL" not in shared
+
+
+def test_no_shipped_profile_other_than_the_cloud_demo_sets_database_tls() -> None:
+    """Local development and the self-hosted Compose profiles reach PostgreSQL on a private
+    Docker network and are not changed by the cloud demo's TLS rule."""
+    compose = REPO / "deploy" / "compose"
+    for name in ("docker-compose.yml", "docker-compose.prod.yml"):
+        text = (compose / name).read_text(encoding="utf-8")
+        assert "PGSSLROOTCERT" not in text, name
+        assert "ssl=verify-full" not in text, name
+    engine = (REPO / "backend" / "src" / "nexus" / "core" / "db.py").read_text(encoding="utf-8")
+    assert "ssl" not in engine.lower()  # the engine adds no TLS setting of its own: the URL decides

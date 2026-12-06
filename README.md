@@ -327,12 +327,13 @@ How it works:
 - **Switched off:** uploads, agents, tool calls, approvals, evaluations, sign-in, sign-up,
   password changes, member lists and workspace settings. The edge refuses them, and behind it the
   API refuses them again by role. The approvals walkthrough is a labelled recording.
-- **No generated answers as prepared.** The demo is configured without a model: a question
-  returns the retrieved passages, marked as not generated. The one model approved for a public
-  demo is not offered by any free provider
-  ([deploy/cloud-demo/SETUP.md](deploy/cloud-demo/SETUP.md), section 2). Nothing is sent to an
-  external inference provider. Generated answers, streaming and evidence-based refusals are
-  part of the full product below.
+- **Retrieval-only: no generated answers.** The demo is configured without an inference model.
+  A question returns the relevant passages with their citations under the heading
+  "Answer not generated — no inference model configured". The passages are excerpts from the
+  sample documents, not AI-generated text, and neither the question nor the passages are sent
+  to any model provider. The one model approved for a public demo is not offered by any free
+  provider ([deploy/cloud-demo/SETUP.md](deploy/cloud-demo/SETUP.md), section 2). Generated
+  answers, streaming and evidence-based refusals are part of the full product below.
 - **It sleeps.** The API host stops when nobody visits; the first request then takes about a
   minute. There is no uptime promise.
 

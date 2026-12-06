@@ -29,9 +29,18 @@ The only model approved for a public Orbyte demo is Llama 3.2 3B. On 2026-12-06:
 
 Not checked: Together, NVIDIA. No live call was made to any provider.
 
-**So the demo is configured without a model.** A question returns the retrieved passages with
-citations and trust labels. Nothing is sent to an inference provider, and the workspace's
-external-inference opt-in stays off. `preflight.py` refuses any model setting.
+**So the demo is retrieval-only.** A question returns the retrieved passages with citations and
+trust labels, under the heading "Answer not generated — no inference model configured". The
+passages are excerpts from the documents, not generated text. Nothing is sent to an inference
+provider, and the workspace's external-inference opt-in stays off.
+
+Three things hold this in place:
+
+- `preflight.py` refuses, on the API's file and on the site's, every setting whose name looks
+  like inference configuration (a model, a route, a provider key), known to Orbyte or not;
+- `render.yaml` and `api.env.example` contain no such setting (a unit test compares them with
+  the preflight's list);
+- `verify_demo.mjs` fails if the deployed API returns a generated answer.
 
 If you approve a different model later, that is a change to `preflight.py`, `render.yaml` and
 the README, with its own review: which provider, what it logs, its limits, and the opt-in with
@@ -53,15 +62,22 @@ and in your two settings files **outside the repository**.
 - Then follow README section 5 from your laptop: local source database, `bootstrap-managed.sql`
   as the Neon role, `transfer_schema.py`. Enable `vector` and `citext` first
   (`CREATE EXTENSION`), as the Neon role.
-- The API gets only `nexus_app`'s address, with `?ssl=require`. The Neon role's password never
-  leaves your laptop.
+- The API gets only `nexus_app`'s address, ending in exactly `?ssl=verify-full`. The Neon
+  role's password never leaves your laptop.
+- **Every connection to the database verifies its certificate and host name** (section 5,
+  "Database TLS"). On your laptop that means:
+  - `psql`, `bootstrap-managed.sql` and `transfer_schema.py` (PostgreSQL 16 client tools): end
+    the address with `?sslmode=verify-full&sslrootcert=system`;
+  - the two seeding workers (the standard backend image): the same `NEXUS_DATABASE_URL` as the
+    API, and `-e PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt` on `docker run`. Without it
+    the workers refuse to connect, which is the intended failure.
 
 | Free plan | Value |
 |---|---|
 | Storage; compute; egress | 1 GB per project; 100 CU-hours a month; 5 GB a month. Over the limit compute is suspended; data is kept |
 | Suspend | after 5 minutes idle (fixed); wakes in a few hundred milliseconds |
 | Connections | 112 at the smallest size, 7 reserved. The API uses a small pool |
-| TLS | required; `sslmode` require or stricter; server name indication required |
+| TLS | required by Neon, which recommends `verify-full`; its certificates chain to a public root (ISRG Root X1); server name indication required. Orbyte's API uses `ssl=verify-full` (section 5) |
 | Restore | 6 hours of history. Not a backup |
 | Roles | the default role is a member of `neon_superuser` (CREATEDB, CREATEROLE, BYPASSRLS, REPLICATION), not a superuser |
 | Card | not stated as required |
@@ -179,8 +195,8 @@ Sources: developers.cloudflare.com/pages/functions/pricing/, /workers/platform/l
 ### 3.7 Backblaze B2 (sample files)
 
 Used for the eight sample documents only, and only while seeding: the upload stores them and
-the ingest worker reads them once. The running API never reads the store (rehearsed: all 44
-outside checks pass with the store switched off), but it needs the settings to start, and a
+the ingest worker reads them once. The running API never reads the store (rehearsed: every
+outside check passes with the store switched off), but it needs the settings to start, and a
 later re-seed needs the files. **The deletion ledger is not kept here or anywhere in this demo:**
 visitors cannot upload or delete, no purge process runs, and the API starts in production mode
 without ledger settings (they are required only for a process that holds the purge role).
@@ -224,7 +240,7 @@ It prints names only, never values, and refuses any name not listed here.
 | `NEXUS_AUTH_COOKIE_SECURE` | no | `true` |
 | `NEXUS_AUTH_ALLOWED_ORIGINS` | no | the site's origin, `https://…`, one value, no slash |
 | `NEXUS_EDGE_KEY` | **yes** | you generate it, 32 bytes or more; the site holds the same value |
-| `NEXUS_DATABASE_URL` | **yes** | `postgresql+asyncpg://nexus_app:…@<direct host>/<database>?ssl=require` |
+| `NEXUS_DATABASE_URL` | **yes** | `postgresql+asyncpg://nexus_app:…@<direct host>/<database>?ssl=verify-full` (exactly this ending) |
 | `NEXUS_REDIS_URL` | **yes** | `rediss://default:…@<host>:6379/0` |
 | `NEXUS_CELERY_RESULT_BACKEND` | **yes** | the same, ending `?ssl_cert_reqs=required` |
 | `NEXUS_CELERY_BROKER_URL` | **yes** | `amqps://…` |
@@ -238,8 +254,11 @@ It prints names only, never values, and refuses any name not listed here.
 | `NEXUS_CSRF_SECRET`, `NEXUS_JWT_KEY_ID`, `NEXUS_JWT_SIGNING_KEY` | **yes** (the id is not) | `scripts/generate_env.py --output <file outside the repository>` |
 
 The host sets `PORT`. The image sets the embedding model's location and offline mode.
+The image also sets `PGSSLROOTCERT` to its public certificate authorities.
 Never set on the API: any model setting, `NEXUS_DATABASE_MIGRATION_URL`,
-`NEXUS_PURGE_DATABASE_URL`, `NEXUS_MCP_SERVERS_FILE`, `NEXUS_EMBEDDING_PROVIDER`.
+`NEXUS_PURGE_DATABASE_URL`, `NEXUS_MCP_SERVERS_FILE`, `NEXUS_EMBEDDING_PROVIDER`, and nothing
+that replaces the certificate authorities or switches verification off (`PGSSLROOTCERT`,
+`PGSSLMODE`, `SSL_CERT_FILE`, `AWS_CA_BUNDLE` and similar). `preflight.py` refuses them.
 
 ### 4.2 The site (Cloudflare Pages)
 
@@ -256,7 +275,7 @@ Never set on the API: any model setting, `NEXUS_DATABASE_MIGRATION_URL`,
 
 | Name | Used by |
 |---|---|
-| the Neon role's address (`sslmode=require`) | `bootstrap-managed.sql`, `transfer_schema.py` |
+| the Neon role's address (`?sslmode=verify-full&sslrootcert=system`) | `bootstrap-managed.sql`, `transfer_schema.py` |
 | passwords of `nexus_owner`, `nexus_app`, `nexus_purge` (you choose them) | `bootstrap-managed.sql` |
 | the Qdrant key with full access | the ingest worker while seeding |
 | `ORBYTE_SEED_API_URL`, `ORBYTE_SEED_OWNER_EMAIL`, `ORBYTE_SEED_OWNER_PASSWORD` | `seed_demo.py` |
@@ -278,6 +297,44 @@ Measured in the production-mode rehearsal of 2026-12-06 (one workstation, local 
 Not measured: the same on the real hosts; load from many visitors at once; the 10 ms worker CPU
 limit; real wake-up times.
 
+**Database TLS: the certificate and the host name are verified.** The API reaches PostgreSQL
+across the internet, so encryption alone is not enough: it must also know that the server is
+the database. How that is done, exactly:
+
+- The database driver is asyncpg. It reads the mode from the address's `ssl` parameter (libpq's
+  name `sslmode` is **not** read by this driver) and its trusted authorities from the
+  `PGSSLROOTCERT` environment variable.
+- The address ends in `?ssl=verify-full`. The driver then requires a certificate signed by one
+  of those authorities, checks that it was issued for the host name in the address, and never
+  falls back to an unencrypted connection.
+- The cloud image sets `PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt`, Debian's public
+  bundle (package `ca-certificates`, already part of the base image). No private authority and
+  nothing provider-specific is in the image. The build fails if the bundle is missing.
+- Enforced three times: `preflight.py` accepts exactly `?ssl=verify-full` and no second TLS
+  parameter; the image's start script refuses to start otherwise, or when the bundle is
+  missing or empty (exit status 78, a message that names the setting and never its value);
+  and the driver itself refuses to connect without a root bundle.
+
+Tested on 2026-12-06 against isolated local services, with the new image:
+
+| Case | Result |
+|---|---|
+| Trusted authority, matching host name | connects; the server reports the session as TLS 1.3 |
+| Authority the image does not trust | refused (certificate verification) |
+| Trusted authority, host name not in the certificate | refused (certificate verification) |
+| Server that offers no TLS | refused; the server saw no session |
+| Bundle missing, empty, or unset | the container does not start |
+| `ssl=require`, `verify-ca`, `prefer`, `disable`, no parameter, `sslmode=verify-full`, two parameters | the container does not start |
+
+Redis, the broker, the vector store and the object store already rejected an untrusted
+certificate (tested the same day).
+
+Not proven until the account exists: that Neon's real certificate chain verifies against the
+image's bundle. Neon documents a public root, so it should; if it does not, the API will refuse
+to connect rather than connect unverified. The standard self-hosted profiles are not affected:
+there PostgreSQL is on a private Docker network, and neither the standard image nor the
+Compose files set any of this.
+
 **The demo stops by itself if nobody looks after it:** the vector cluster is suspended after one
 idle week and deleted after four; the broker instance is deleted after two idle months; the
 vector keys may expire after 90 days. Section 3 says what to do for each.
@@ -291,6 +348,6 @@ rebuilt by repeating the deployment order. Visitor accounts and questions are no
 1. The database deviation (section 1).
 2. A demo without generated answers, or a named model with its own review (section 2).
 3. Creating the seven accounts, without a card, and entering secrets there. Only you do this.
-4. Each external step of README section 6, in order, ending with `verify_demo.mjs` passing 44
-   of 44 against the real address from a machine that is not the office workstation.
+4. Each external step of README section 6, in order, ending with `verify_demo.mjs` passing
+   every check (48) against the real address from a machine that is not the office workstation.
 5. Publishing the link.

@@ -39,7 +39,15 @@ export interface AnswerView {
   sources: "evidence" | "retrieved";
 }
 
-export function answerView(response: QueryResponse): AnswerView {
+/** The exact wording shown when no model is configured (also the public demo's only state). */
+export const NOT_GENERATED_TITLE = "Answer not generated — no inference model configured";
+
+export interface AnswerViewOptions {
+  /** The public retrieval-only demo (deploy/cloud-demo): no operator a visitor could ask. */
+  publicDemo?: boolean;
+}
+
+export function answerView(response: QueryResponse, options: AnswerViewOptions = {}): AnswerView {
   const { status, reason } = response.answer;
   if (status === "answered") {
     return { kind: "answered", label: "Answered", title: null, body: null, sources: "evidence" };
@@ -65,9 +73,11 @@ export function answerView(response: QueryResponse): AnswerView {
   if (reason === "no_model_configured") {
     return {
       kind: "no_model",
-      label: "Sources only",
-      title: "No answer model is configured",
-      body: "Orbyte found these passages but can't write an answer until an operator configures a model route.",
+      label: "Answer not generated",
+      title: NOT_GENERATED_TITLE,
+      body: options.publicDemo
+        ? "This demo is retrieval-only. Orbyte searched the sample documents and found the passages listed under Sources, each with its citation. They are excerpts from the documents, not an AI-generated answer, and nothing was sent to a model provider."
+        : "Orbyte searched the documents and found the passages listed under Sources, each with its citation. They are excerpts from the documents, not an AI-generated answer. An operator can configure a model route to enable answers.",
       sources: "retrieved",
     };
   }

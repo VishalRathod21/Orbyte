@@ -435,6 +435,12 @@ test("the entry page is static HTML with no script and no inline style", async (
   assert.equal(res.headers["cache-control"], "no-store");
   assert.ok(res.text.includes('<form method="post" action="/try-demo/session">'));
   assert.ok(!/<script|style=|<style|onclick/i.test(res.text));
+  // Retrieval-only, in the words the app itself shows; nothing about a provider writing answers.
+  assert.ok(res.text.includes("This demo is retrieval-only."));
+  assert.ok(res.text.includes('"Answer not generated — no inference model configured"'));
+  assert.ok(res.text.includes("not AI-generated text"));
+  assert.ok(res.text.includes("are not sent to any model provider"));
+  assert.ok(!/external model provider|answers, when available|written by|check every answer/i.test(res.text));
   assert.equal(api.seen.length, 0);
 });
 

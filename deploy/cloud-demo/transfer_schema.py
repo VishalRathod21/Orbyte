@@ -12,7 +12,9 @@ result. It needs `psql`, `pg_dump` and `pg_restore` (version 16 or newer) on the
   TARGET_ADMIN_URL  the provider's account role on the target database, AFTER
                     deploy/postgres/bootstrap-managed.sql has been run there.
 
-URLs are libpq URLs (postgresql://user:password@host/db?sslmode=require). They are passed to
+URLs are libpq URLs. For a database reached over the internet use
+postgresql://user:password@host/db?sslmode=verify-full&sslrootcert=system, so that its
+certificate and host name are verified (PostgreSQL 16 client tools). They are passed to
 the client programs in the environment, never on a command line, and never printed.
 
 What it does, in order (each step stops on the first error or warning):

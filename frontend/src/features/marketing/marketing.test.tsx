@@ -48,7 +48,16 @@ function withReducedMotion() {
   }));
 }
 
+/** What the cloud demo's edge puts into every page (lib/publicDemo). */
+function markAsCloudDemo() {
+  const meta = document.createElement("meta");
+  meta.name = "orbyte-public-demo";
+  meta.content = "1";
+  document.head.append(meta);
+}
+
 afterEach(() => {
+  document.head.querySelectorAll('meta[name="orbyte-public-demo"]').forEach((m) => m.remove());
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -73,6 +82,37 @@ describe("landing page", () => {
     });
     expect(link).toHaveAttribute("href", "/demo/approval-demonstration.webm");
     expect(note).toHaveTextContent("not live");
+    // The standard profile keeps its explanation; the cloud demo's wording is not shown.
+    expect(note).toHaveTextContent("The public demo runs only the small llama3.2:3b model");
+    expect(note).not.toHaveTextContent("No inference model runs");
+    expect(note).not.toHaveTextContent("retrieval-only");
+  });
+
+  it("says in the cloud demo that no model runs there, and never that llama3.2:3b does", async () => {
+    markAsCloudDemo();
+    renderApp("/");
+    const agents = await screen.findByRole("heading", {
+      level: 2,
+      name: "Agents that show their work.",
+    });
+    const note = within(agents.closest("section") as HTMLElement).getByRole("note", {
+      name: "About approvals in the public demo",
+    });
+    expect(note).toHaveTextContent("Approvals are not available live in the public demo.");
+    expect(note).toHaveTextContent("No inference model runs in this public demo.");
+    expect(note).toHaveTextContent("It is retrieval-only");
+    expect(note).toHaveTextContent("no agent runs, no tool is called");
+    expect(note).toHaveTextContent("pre-recorded walkthrough made on a separate workstation");
+    expect(note).toHaveTextContent("It is not a live run of this demo.");
+    expect(
+      within(note).getByRole("link", { name: "Watch the pre-recorded approval demonstration" }),
+    ).toHaveAttribute("href", "/demo/approval-demonstration.webm");
+    expect(note).toHaveTextContent("not live");
+    // Regression (final pre-commit review, D1): no model is named as running, in the notice or
+    // anywhere else on the page a demo visitor lands on.
+    expect(note).not.toHaveTextContent(/runs only/i);
+    expect(note).not.toHaveTextContent(/llama|qwen/i);
+    expect(document.body).not.toHaveTextContent(/llama\s*3\.2|llama3\.2|3b model/i);
   });
 
   it("shows the public page to an anonymous visitor at / without calling the API", async () => {

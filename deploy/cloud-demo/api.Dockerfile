@@ -117,11 +117,44 @@ ENV HF_HUB_OFFLINE=1 \
     NEXUS_EMBEDDING_PROVIDER=fastembed \
     NEXUS_EMBEDDING_CACHE_DIR=/models/fastembed
 
+# PostgreSQL over the internet: the server's certificate chain AND its host name are verified.
+# The database driver (asyncpg) takes the mode from the URL's `ssl` parameter (not `sslmode`) and
+# its trusted roots from PGSSLROOTCERT; with `ssl=verify-full` it requires a certificate signed by
+# one of them and checks the host name, and it never falls back to an unencrypted connection.
+# The roots are Debian's public bundle (package ca-certificates, part of the base image): no
+# private authority and nothing provider-specific is added. The build fails if it is missing.
+ENV PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt
+RUN dpkg-query -W -f '${Status}\n' ca-certificates | grep -q '^install ok installed$' \
+ && test -r "$PGSSLROOTCERT" \
+ && test "$(grep -c 'BEGIN CERTIFICATE' "$PGSSLROOTCERT")" -ge 50
+
 # The host tells the container which port to listen on (PORT) and has no way to mount a file:
 # the model routes arrive as text in ORBYTE_LLM_MODELS_TOML and are written to /tmp at start.
+# Before anything connects, the script refuses a database address that is not verify-full, and
+# a missing root bundle. It names settings only and never prints a value.
 COPY --chmod=0555 <<'SCRIPT' /usr/local/bin/orbyte-cloud-api
 #!/bin/sh
 set -eu
+refuse() {
+    echo "orbyte-cloud-api: refusing to start: $1" >&2
+    exit 78
+}
+url="${NEXUS_DATABASE_URL:-}"
+[ -n "$url" ] || refuse "NEXUS_DATABASE_URL is not set"
+after="${url#*[?&]ssl=verify-full}"
+[ "$after" != "$url" ] || refuse "NEXUS_DATABASE_URL must contain ssl=verify-full (full certificate and host name verification)"
+case "$after" in
+    ""|"&"*) ;;
+    *) refuse "NEXUS_DATABASE_URL: the ssl parameter must be exactly verify-full" ;;
+esac
+case "${url%%[?&]ssl=verify-full*}$after" in
+    *[?\&]ssl=*|*[?\&]sslmode=*|*[?\&]sslrootcert=*|*[?\&]sslnegotiation=*|*[?\&]direct_tls=*)
+        refuse "NEXUS_DATABASE_URL must not carry a second TLS parameter" ;;
+esac
+[ -n "${PGSSLROOTCERT:-}" ] || refuse "PGSSLROOTCERT is not set (the trusted certificate authorities)"
+[ -r "$PGSSLROOTCERT" ] && grep -q 'BEGIN CERTIFICATE' "$PGSSLROOTCERT" \
+    || refuse "the certificate bundle named by PGSSLROOTCERT is missing or empty"
+unset url after
 export NEXUS_API_HOST=0.0.0.0
 export NEXUS_API_PORT="${PORT:-10000}"
 if [ -n "${ORBYTE_LLM_MODELS_TOML:-}" ]; then
