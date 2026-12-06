@@ -442,10 +442,16 @@ matter are summarised above.
 
 ## License and contributing
 
-**This project is currently unlicensed.** No license file has been chosen, which means that by
-default all rights are reserved: you may read the code, but you do not have permission to use,
-copy, modify or distribute it. A license will be added when the owner decides on one.
+Orbyte is licensed under the [Apache License, Version 2.0](LICENSE). Copyright 2026 Vishal Rathod.
 
-Issues and suggestions are welcome. Before opening a pull request, run the quality checks above;
-note that a contribution cannot be accepted formally until a license is in place. Please report
-security problems privately to the repository owner rather than in a public issue.
+Third-party components keep their own licences. [NOTICE](NOTICE) lists what the builds include
+(two fonts under the SIL Open Font License, npm and Python packages, and, in the cloud-demo API
+image only, an embedding model) and what Orbyte only connects to. The services in the Compose
+files (PostgreSQL, Redis, RabbitMQ, Qdrant, SeaweedFS, Ollama) and the language models you pull
+are not part of this repository and are not covered by Orbyte's licence; check their terms
+before you deploy. Redis 7.4, for example, is not under an open-source licence.
+
+Issues and suggestions are welcome. Before opening a pull request, run the quality checks above.
+Unless you state otherwise, a contribution you submit is under the Apache License 2.0, as its
+section 5 describes. Please report security problems privately to the repository owner rather
+than in a public issue.

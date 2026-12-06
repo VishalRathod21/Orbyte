@@ -3,6 +3,7 @@ name = "nexus-ai"
 version = "0.1.0"
 description = "Nexus AI — Enterprise AI Operations & Workflow Platform (backend)"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 # Direct dependencies use compatible ranges (major-version caps); exact versions are pinned in uv.lock.
 dependencies = [
