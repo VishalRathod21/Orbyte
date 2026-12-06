@@ -322,14 +322,17 @@ How it works:
 - **Public sample documents only:** eight short documents about an invented parcel depot
   ([deploy/cloud-demo/samples/](deploy/cloud-demo/samples/)). One of them deliberately tries to
   instruct the assistant, to show the screening.
-- **Live:** reading the documents and their trust labels, asking questions, streamed answers,
-  cited passages, refusals when the evidence is missing, own conversations.
+- **Live:** reading the documents and their trust labels, asking questions, the passages found
+  for each question with their citations, own conversations.
 - **Switched off:** uploads, agents, tool calls, approvals, evaluations, sign-in, sign-up,
   password changes, member lists and workspace settings. The edge refuses them, and behind it the
   API refuses them again by role. The approvals walkthrough is a labelled recording.
-- **Answers** come from an external model provider, only for this sample workspace and only if
-  switched on; otherwise, and when the provider's free limit is used up, the retrieved passages
-  are shown. Agents never use an external provider.
+- **No generated answers as prepared.** The demo is configured without a model: a question
+  returns the retrieved passages, marked as not generated. The one model approved for a public
+  demo is not offered by any free provider
+  ([deploy/cloud-demo/SETUP.md](deploy/cloud-demo/SETUP.md), section 2). Nothing is sent to an
+  external inference provider. Generated answers, streaming and evidence-based refusals are
+  part of the full product below.
 - **It sleeps.** The API host stops when nobody visits; the first request then takes about a
   minute. There is no uptime promise.
 

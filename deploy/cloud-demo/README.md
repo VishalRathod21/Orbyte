@@ -18,7 +18,6 @@ flowchart LR
     A --> R[(Redis<br/>sign-in limits)]
     A --> M[[RabbitMQ<br/>connected, unused]]
     A --> S[(Object storage<br/>sample files)]
-    A -. "opt-in, sample passages only" .-> G[External model provider]
     L([Operator's laptop]) -. "once: migrate, transfer, ingest samples" .-> P & Q & S & M
 ```
 
@@ -27,7 +26,7 @@ flowchart LR
 | Edge | a Pages worker with the same headers, CSP nonce and same-origin proxy | the `web` container (nginx) |
 | API | the same code, alone, with the embedding model built into its image | plus five workers and a scheduler |
 | Workers, scheduler | **none.** Run once from a laptop to ingest the samples | always on |
-| Model | optional external provider for the sample workspace; otherwise passages only | local model server |
+| Model | **none: retrieved passages only** (section 2, "Answers") | local model server |
 | Deletion ledger, retention | not running (fixed sample data, no uploads) | retention worker and an independent store |
 
 ## 2. What a visitor can and cannot do
@@ -51,8 +50,23 @@ role's permissions as always. The API accepts requests only with the edge key
 (`NEXUS_EDGE_KEY`), so it cannot be used around the worker.
 
 **Disclosed on the site** (entry page and in-app banner): sample documents only; uploads, agents
-and approvals are off; answers may come from an external provider; the server sleeps and wakes in
-about a minute; do not enter personal information; the approvals walkthrough is a recording.
+and approvals are off; answers may come from an external provider (worded as a possibility: none
+is configured, see "Answers"); the server sleeps and wakes in about a minute; do not enter
+personal information; the approvals walkthrough is a recording.
+
+**Three layers keep it read-only.** The worker's allow-list; the viewer role in the API; and the
+workspace's own policy, which `seed_demo.py` sets and reads back: agents and tools are switched
+off for the workspace whoever asks. The worker also hands a session to the browser only after
+the API has confirmed it is a viewer of the demo workspace and of nothing else; otherwise the
+visitor gets an error page and no cookie.
+
+**Answers.** The only model approved for a public Orbyte demo is Llama 3.2 3B. On 2026-12-06 no
+free provider served it (SETUP.md, section 2, with sources): the demo therefore runs **without a
+model**. A question returns the retrieved passages with their citations and trust labels, and
+the answer is marked as not generated. `preflight.py` refuses settings that configure a model
+route, and `render.yaml` has none. Nothing is sent to any external inference provider, and the
+workspace's external-inference opt-in stays off. A different model needs the owner's decision
+and a change to `preflight.py`, `render.yaml` and this section.
 
 ## 3. What this profile gives up, stated plainly
 
@@ -78,9 +92,11 @@ provider.
 | `pages/assemble.mjs` | copies those into a finished `frontend/dist` |
 | `pages/local-server.mjs` | runs the worker on this machine (rehearsal, tests) |
 | `pages/worker.test.mjs` | 20 tests: `node --test deploy/cloud-demo/pages/worker.test.mjs` |
-| `pages.env.example` | the worker's settings |
+| `pages.env.example`, `api.env.example` | the settings of the site and of the API |
+| `preflight.py` | checks both settings files before anything is entered at a provider; fails closed |
+| `SETUP.md` | provider checklist, every setting described, free-plan limits with sources |
 | `api.Dockerfile`, `render.yaml` | the API image and its host settings |
-| `models.example.toml` | the optional external model route |
+| `models.example.toml` | a model route, **unused**: kept for a future approved route |
 | `../postgres/bootstrap-managed.sql`, `-finish.sql` | database roles without a superuser |
 | `transfer_schema.py` | moves a migrated, empty schema to the managed database |
 | `seed_demo.py`, `samples/` | workspace, demo host, sample documents, inference opt-in |
@@ -114,8 +130,11 @@ sample data, the simple path is a new, empty database and a fresh seed.
 
 Nothing here has been done. Each step that touches a provider needs the owner.
 
-1. **Accounts** (no card): PostgreSQL, Qdrant, Redis, RabbitMQ, object storage, container host,
-   Cloudflare, and optionally a model provider.
+0. **Read `SETUP.md`.** It is the checklist for this section: what to choose at each provider,
+   every setting, and the limits of the free plans. Run `preflight.py` on your two settings
+   files before step 5 and again before step 8.
+1. **Accounts** (no card): PostgreSQL (choose version 16), Qdrant, Redis, RabbitMQ, object
+   storage, container host, Cloudflare. No model provider.
 2. **Secrets** on a laptop, outside the repository: `uv run --project backend python
    scripts/generate_env.py --output <folder>/secrets.env` gives the CSRF secret and the JWT key.
    Generate the edge key and the two demo passwords separately (32+ random bytes each).
@@ -132,9 +151,7 @@ Nothing here has been done. Each step that touches a provider needs the owner.
    output directory `frontend/dist`; settings from `pages.env.example`.
 8. **Verify from outside**: `node deploy/cloud-demo/verify_demo.mjs https://<site>` with
    `ORBYTE_VERIFY_API_URL=https://<api>`. All 44 checks must pass before the link is published.
-9. **Optional answers**: model key and routes on the API, then
-   `seed_demo.py --external-inference on`; test the over-limit path (HTTP 429, passages shown).
-10. **Keep-alive and backup**: section 8.
+9. **Keep-alive and backup**: section 8.
 
 ## 7. What has been validated, and what has not
 
@@ -154,6 +171,24 @@ account role; local Redis, RabbitMQ, Qdrant and an S3 server; a fake model.
 | Timings at 0.1 CPU | visitor entry 1.0 s, first answer 2.5 s, later answers 0.7 s |
 | API memory after use | 395 MiB of 512 MiB |
 
+**Rehearsed again on 2026-12-06 in production mode** (commit after RC4): the API image started
+with `NEXUS_ENV=production` and exactly the settings of `render.yaml`, every backing service
+reachable **only over TLS** (PostgreSQL `ssl=require` with plain logins refused, `rediss://`,
+`amqps://`, `https://` for the vector store and the object store), on new containers and a new
+database built by the procedure of section 5.
+
+| Validated locally, production mode and TLS | Result |
+|---|---|
+| Section 5 from nothing: migrate, managed bootstrap over TLS, transfer, comparison; second run refused | schema identical (5,635 statements) |
+| API start to live at 0.1 CPU / 512 MB; readiness with no workers | 28 to 31 s; ready |
+| Seeding with the two workers, twice (second run changes nothing) | 8 documents; agents and tools switched off and read back |
+| Outside-in verification through the worker over HTTPS, no model | 44 of 44; passages only |
+| API memory after use | 395 MiB of 512 MiB |
+| Defect found and fixed | the result-backend address needs `?ssl_cert_reqs=required` over TLS, or the seeding workers do not start |
+
+The certificates came from a throw-away local authority, so this does not prove that each
+provider's public certificate chain is accepted.
+
 **Not validated: needs real accounts.**
 
 - Cloudflare Pages itself: `_routes.json`, `_headers` for `/assets/*` (including removing the
@@ -166,7 +201,8 @@ account role; local Redis, RabbitMQ, Qdrant and an S3 server; a fake model.
 - Qdrant Cloud: read-only keys on the free cluster, and the version offered.
 - Managed Redis with a single database, managed RabbitMQ over TLS, object storage with the
   classic checksum setting.
-- An external model: the model id, its limits and the over-limit path.
+- PostgreSQL 16 must be chosen when the database is created (the provider's default is newer);
+  the transfer tools are version 16.
 - Any real browser against the real site. A public URL does not exist.
 
 ## 8. Staying alive, and backup
@@ -174,10 +210,10 @@ account role; local Redis, RabbitMQ, Qdrant and an S3 server; a fake model.
 | Risk | Consequence | Mitigation |
 |---|---|---|
 | Vector cluster unused for a week | suspended; deleted after four weeks | a scheduled outside check that asks one question weekly (`verify_demo.mjs` does) |
-| Broker unused for two months | instance deleted | the readiness check opens a connection; confirm that this counts as use |
+| Broker: no message published or consumed for two months | instance deleted after a warning e-mail. An open connection does **not** count | publish one message every month: run `seed_demo.py` again from the laptop with the two workers (it changes nothing and re-checks the workspace) |
+| Vector store keys | database keys expire after 90 days by default | choose "no expiry" or note the date; an expired read-only key makes every question fail |
 | Redis idle 30 days | archived | any visitor entry uses it |
-| Container host asleep | first request takes about a minute | disclosed on the site; an uptime monitor can keep it awake within the monthly hours |
-| Model provider limit | HTTP 429 | the app shows retrieved passages; a daily ceiling is set on the API |
+| Container host asleep | first request takes about a minute | disclosed on the site; an uptime monitor on `/healthz` (never `/readyz`, which wakes the database) can keep it awake within the monthly hours |
 | Provider withdraws its free plan | that part stops | this file and `render.yaml` are the whole configuration; nothing is locked in |
 
 Backup: the sample data is in this repository, so a lost demo is rebuilt by repeating section 6.

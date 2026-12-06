@@ -65,7 +65,21 @@ function apiHandler(req, res) {
     }
     if (path === "/v1/invitations/accept") {
       if (api.mode.acceptLimited) return send(429, { status: 429 }, { "Retry-After": "120" });
-      return send(200, { access_token: "VISITOR-ACCESS-TOKEN", expires_in: 900 }, {
+      const membership = { id: "t", slug: "samples", name: "Samples", role: api.mode.acceptedRole || "viewer" };
+      const grant = {
+        access_token: "VISITOR-ACCESS-TOKEN",
+        expires_in: 900,
+        tenant: api.mode.acceptedTenant || membership,
+        tenants: api.mode.acceptedTenants || [membership],
+      };
+      if (api.mode.acceptedUnreadable) {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": ["__Secure-nexus_refresh=r1; Path=/v1/auth", "__Host-nexus_csrf=c1; Path=/"],
+        });
+        return res.end("not json");
+      }
+      return send(200, grant, {
         "Set-Cookie": [
           "__Secure-nexus_refresh=r1; Path=/v1/auth; HttpOnly; Secure; SameSite=Strict",
           "__Host-nexus_csrf=c1, with a comma; Path=/; Secure; SameSite=Strict",
@@ -517,4 +531,30 @@ test("a failed start explains itself and sets no cookie", async () => {
   const badHost = await http("POST", "/try-demo/session", { headers: sameSite() });
   assert.equal(badHost.status, 503);
   assert.equal(badHost.headers["set-cookie"], undefined);
+});
+
+test("a session that is not a viewer of the demo workspace alone is never handed over", async () => {
+  const other = { id: "o", slug: "other", name: "Other", role: "viewer" };
+  const demo = { id: "t", slug: "samples", name: "Samples", role: "viewer" };
+  const cases = [
+    { acceptedRole: "member" },
+    { acceptedRole: "admin" },
+    { acceptedTenant: other, acceptedTenants: [other] },
+    { acceptedTenants: [demo, other] },
+    { acceptedTenants: [] },
+    { acceptedTenant: "samples" }, // not an object
+    { acceptedUnreadable: true },
+  ];
+  for (const mode of cases) {
+    Object.assign(api.mode, mode);
+    const res = await http("POST", "/try-demo/session", { headers: sameSite() });
+    assert.equal(res.status, 503, JSON.stringify(mode));
+    assert.equal(res.headers["set-cookie"], undefined, JSON.stringify(mode));
+    assert.equal(res.headers.location, undefined);
+    assert.ok(!res.text.includes("VISITOR-ACCESS-TOKEN"));
+    assertCommonHeaders(res);
+    for (const key of Object.keys(mode)) delete api.mode[key];
+  }
+  const ok = await http("POST", "/try-demo/session", { headers: sameSite() });
+  assert.equal(ok.status, 303);
 });

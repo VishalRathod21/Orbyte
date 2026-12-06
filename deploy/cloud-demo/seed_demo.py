@@ -238,6 +238,26 @@ def set_external_inference(api: Api, wanted: str) -> None:
     print(f"external inference: now {wanted}")
 
 
+def switch_off_agents_and_tools(api: Api) -> None:
+    """Workspace policy (ADR-0048): no agent run and no tool call in this workspace, whoever asks.
+
+    The public site refuses those calls and visitors are viewers; this is the third layer, in the
+    workspace itself. The settings are read back, and the seed fails if they did not take."""
+    off = ("agents_enabled", "tools_enabled")
+    _, tenant = api.call("GET", "/v1/tenant")
+    current = dict(tenant.get("settings") or {})
+    if any(current.get(name) is not False for name in off):
+        # PATCH replaces the whole settings object: send every existing setting back.
+        current.update(dict.fromkeys(off, False))
+        api.call("PATCH", "/v1/tenant", body={"settings": current})
+        _, tenant = api.call("GET", "/v1/tenant")
+    stored = tenant.get("settings") or {}
+    still_on = [name for name in off if stored.get(name) is not False]
+    if still_on:
+        raise SeedError(f"could not switch off {', '.join(still_on)} in the demo workspace")
+    print("agents and tools: switched off for the workspace")
+
+
 def check_retrieval(api: Api) -> None:
     _, result = api.call(
         "POST", "/v1/rag/query", body={"question": CHECK_QUESTION, "mode": "retrieve"}
@@ -266,6 +286,7 @@ def main() -> int:
         ensure_host(api)
         print("sample documents:")
         upload_samples(api)
+        switch_off_agents_and_tools(api)
         set_external_inference(api, args.external_inference)
         check_retrieval(api)
     except SeedError as exc:

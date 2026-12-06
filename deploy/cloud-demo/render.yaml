@@ -3,7 +3,9 @@
 # NOT applied by anything in this repository. Create the service by hand with these values, or
 # point a Render Blueprint at this file (not tried: see deploy/cloud-demo/README.md, "Not
 # validated"). Every value marked `sync: false` is a secret or an address you enter in the
-# dashboard; none of them is stored in Git.
+# dashboard; none of them is stored in Git. Render asks for `sync: false` values only when the
+# Blueprint is first created; later changes are made in the dashboard.
+# Check your values first: deploy/cloud-demo/preflight.py (names and rules: SETUP.md).
 services:
   - type: web
     name: orbyte-demo-api
@@ -39,6 +41,8 @@ services:
       # rediss://default:...@<host>:6379/0  (the free Redis has one database: both use /0)
       - key: NEXUS_REDIS_URL
         sync: false
+      # The same address with ?ssl_cert_reqs=required at the end. Without the parameter the
+      # seeding workers refuse to start (found in the production-mode rehearsal, 2026-12-06).
       - key: NEXUS_CELERY_RESULT_BACKEND
         sync: false
       # amqps://user:...@<host>/<vhost>
@@ -75,16 +79,6 @@ services:
         sync: false
       - key: NEXUS_JWT_SIGNING_KEY
         sync: false
-      # Optional answers from an external provider (sample documents only; the workspace must
-      # also be opted in by seed_demo.py --external-inference on). Leave all three unset to
-      # serve retrieved passages only.
-      - key: NEXUS_LLM_GROQ_API_KEY
-        sync: false
-      # The text of a model routes file (deploy/cloud-demo/models.example.toml).
-      - key: ORBYTE_LLM_MODELS_TOML
-        sync: false
-      - key: NEXUS_RAG_MODEL_ALIAS
-        sync: false
-      # A ceiling on model calls per workspace per day, below the provider's free limit.
-      - key: NEXUS_LLM_REQUESTS_PER_DAY_PER_WORKSPACE
-        value: "400"
+      # No model settings on purpose: the demo serves retrieved passages only. The one approved
+      # model (Llama 3.2 3B) is not offered by any free provider (SETUP.md, "Answers");
+      # preflight.py refuses a settings file that configures a model route.

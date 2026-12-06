@@ -291,6 +291,14 @@ async function startVisitorSession(request, env, url) {
 
   // The app starts a session by itself from these two cookies (it refreshes on load); the
   // access token in the body is not needed and is not sent to the browser.
+  // Fail closed: the session is handed to the browser only if the API says it is what the demo
+  // promises, a viewer of the demo workspace and of nothing else. Anything else (a changed
+  // role model, a wrong workspace, an unreadable answer) ends here, and no cookie is passed on.
+  if (!(await isDemoViewer(accepted, env))) {
+    console.error("visitor_session_not_viewer");
+    return entryPage("GET", env, 503, UNAVAILABLE);
+  }
+
   const headers = new Headers({
     Location: `/w/${env.ORBYTE_DEMO_TENANT_SLUG}/ask`,
     "Cache-Control": "no-store",
@@ -299,6 +307,27 @@ async function startVisitorSession(request, env, url) {
   if (cookies.length < 2) return entryPage("GET", env, 503, UNAVAILABLE);
   for (const cookie of cookies) headers.append("Set-Cookie", cookie);
   return withHeaders(new Response(null, { status: 303, headers }), CSP_API, {});
+}
+
+async function isDemoViewer(accepted, env) {
+  let session;
+  try {
+    session = await accepted.json();
+  } catch {
+    return false;
+  }
+  const tenant = session && session.tenant;
+  const tenants = session && session.tenants;
+  return (
+    tenant !== null &&
+    typeof tenant === "object" &&
+    tenant.role === "viewer" &&
+    tenant.slug === env.ORBYTE_DEMO_TENANT_SLUG &&
+    Array.isArray(tenants) &&
+    tenants.length === 1 &&
+    tenants[0].role === "viewer" &&
+    tenants[0].slug === env.ORBYTE_DEMO_TENANT_SLUG
+  );
 }
 
 const UNAVAILABLE =
