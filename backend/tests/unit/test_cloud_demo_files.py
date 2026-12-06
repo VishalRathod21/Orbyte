@@ -58,3 +58,17 @@ def test_the_shard_manifest_is_valid_toml_with_eight_shards() -> None:
     manifest = REPO / "backend" / "tests" / "integration" / "ci_shards.toml"
     shards = tomllib.loads(manifest.read_text(encoding="utf-8"))["shards"]
     assert sorted(shards) == [str(n) for n in range(1, 9)]
+
+
+def test_the_licence_documents_in_the_build_contexts_are_the_repository_ones() -> None:
+    """The images copy LICENSE and NOTICE from their build contexts (backend/, frontend/). Those
+    copies must be the repository's documents, byte for byte, and every image must take them."""
+    for name in ("LICENSE", "NOTICE"):
+        original = (REPO / name).read_bytes()
+        assert (REPO / "backend" / name).read_bytes() == original, name
+        assert (REPO / "frontend" / name).read_bytes() == original, name
+    web = REPO / "deploy" / "docker" / "web.Dockerfile"
+    for dockerfile in (STANDARD, CLOUD, web):
+        text = dockerfile.read_text(encoding="utf-8")
+        assert "COPY --chmod=0444 LICENSE NOTICE /usr/share/doc/orbyte/" in text, dockerfile.name
+        assert 'org.opencontainers.image.licenses="Apache-2.0"' in text, dockerfile.name

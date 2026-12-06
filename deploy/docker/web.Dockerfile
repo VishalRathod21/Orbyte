@@ -39,6 +39,7 @@ FROM ${NGINX_IMAGE} AS runtime
 ARG BUILD_MODE=production
 LABEL org.opencontainers.image.title="nexus-web" \
       org.opencontainers.image.description="Nexus web server: static SPA and same-origin API proxy" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       ai.nexus.web.build-mode="${BUILD_MODE}"
 
 USER root
@@ -53,6 +54,9 @@ COPY --from=webconf nginx.conf /etc/nginx/nginx.conf
 COPY --from=webconf templates/ /etc/nginx/nexus/
 COPY --from=webconf --chmod=0555 entrypoint.sh /usr/local/bin/nexus-web-entrypoint
 COPY --from=build /src/dist/ /usr/share/nginx/html/
+# Orbyte's licence and the third-party notices (copies of the repository's LICENSE and NOTICE).
+# The licenses label above names Orbyte's own licence only; third-party components keep theirs.
+COPY --chmod=0444 LICENSE NOTICE /usr/share/doc/orbyte/
 
 # Non-root (uid 101, the image's nginx user); works with a read-only root filesystem and a
 # writable /tmp (rendered configuration, pid file, temporary request bodies).

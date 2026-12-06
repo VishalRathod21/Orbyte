@@ -17,6 +17,9 @@ copies of two third-party licence texts, so that they ship with the built site:
   frontend/public/licenses/Inter-OFL-1.1.txt
   frontend/public/licenses/JetBrains-Mono-OFL-1.1.txt
 
+backend/ and frontend/ each hold a copy of LICENSE and of this file, because those directories
+are the build contexts of the container images.
+
 ------------------------------------------------------------------------------------------------
 2. Third-party components included in what the project builds
 ------------------------------------------------------------------------------------------------
@@ -56,13 +59,38 @@ Python packages (backend image, cloud-demo API image)
   Nearly all are under the MIT, BSD or Apache 2.0 licences. The others are: cffi (MIT-0),
   dnspython (ISC), pillow (MIT-CMU), email-validator (Unlicense), typing_extensions,
   aiohappyeyeballs and part of greenlet (PSF-2.0), numpy (BSD-3-Clause with 0BSD, MIT, Zlib
-  and CC0-1.0 parts), and two under the Mozilla Public License 2.0: certifi, and tqdm
-  (MPL-2.0 AND MIT). The source of the MPL-2.0 packages is available from the Python Package
-  Index (https://pypi.org/project/certifi/, https://pypi.org/project/tqdm/).
+  and CC0-1.0 parts), and two with Mozilla Public License 2.0 material (described below).
 
   py_rust_stemmers 0.1.8 declares no licence in its package metadata. Its distributed LICENSE
   file and its source repository (https://github.com/qdrant/py-rust-stemmers) state:
     MIT License, Copyright (c) 2024 qdrant
+
+Mozilla Public License 2.0 material (backend image, cloud-demo API image)
+
+  Two of the Python packages contain material under the Mozilla Public License, Version 2.0
+  (https://mozilla.org/MPL/2.0/). Both are installed exactly as published (unmodified), in
+  Source Code Form, with their upstream licence files, under
+  /opt/venv/lib/python3.12/site-packages/ in the images. The compiled .pyc files next to the
+  sources are generated from them at build time.
+
+  certifi 2026.10.23
+    Declared licence: MPL-2.0. The package carries Mozilla's bundle of CA root certificates
+    (certifi/cacert.pem), which its licence file places under the MPL 2.0.
+    Licence file in the images: certifi-2026.10.23.dist-info/licenses/LICENSE
+    Source: https://pypi.org/project/certifi/2026.10.23/#files (certifi-2026.10.23.tar.gz)
+            https://github.com/certifi/python-certifi/tree/2026.10.23
+
+  tqdm 4.70.1
+    Declared licence: MPL-2.0 AND MIT. Per its licence file, the contributions of Casper da
+    Costa-Luis (2015-2026) are under the MPL 2.0; the work of the other authors is under the
+    MIT licence (Copyright (c) 2013 noamraph, and 2016 on behalf of Google Inc. for part of
+    tqdm/_tqdm.py).
+    Licence file in the images: tqdm-4.70.1.dist-info/licenses/LICENCE
+    Source: https://pypi.org/project/tqdm/4.70.1/#files (tqdm-4.70.1.tar.gz)
+            https://github.com/tqdm/tqdm/tree/v4.70.1
+
+  Orbyte's licence does not apply to these files and does not restrict the rights the MPL 2.0
+  gives their recipients.
 
 Embedding model (cloud-demo API image only: deploy/cloud-demo/api.Dockerfile)
 
@@ -74,6 +102,13 @@ Embedding model (cloud-demo API image only: deploy/cloud-demo/api.Dockerfile)
 
   The standard backend image does not contain the model. It is downloaded by the operator
   into a volume (see docs/deployment.md).
+
+Where the documents are in the images
+
+  Every image built from this repository contains this file and Orbyte's licence as
+  /usr/share/doc/orbyte/NOTICE and /usr/share/doc/orbyte/LICENSE. The web image also contains
+  the two font licence texts in /usr/share/nginx/html/licenses/. The image label
+  org.opencontainers.image.licenses names Orbyte's own licence only.
 
 Base images and operating-system packages
 

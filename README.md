@@ -451,6 +451,9 @@ files (PostgreSQL, Redis, RabbitMQ, Qdrant, SeaweedFS, Ollama) and the language 
 are not part of this repository and are not covered by Orbyte's licence; check their terms
 before you deploy. Redis 7.4, for example, is not under an open-source licence.
 
+The container images carry both documents in `/usr/share/doc/orbyte/`. Their
+`org.opencontainers.image.licenses` label names Orbyte's own licence only.
+
 Issues and suggestions are welcome. Before opening a pull request, run the quality checks above.
 Unless you state otherwise, a contribution you submit is under the Apache License 2.0, as its
 section 5 describes. Please report security problems privately to the repository owner rather

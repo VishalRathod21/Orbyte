@@ -33,8 +33,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # ------------------------------------------------------------------------------ runtime
 FROM ${PYTHON_IMAGE} AS runtime
+# licenses: Orbyte's own licence only. Third-party components in the image keep theirs; they
+# are listed in /usr/share/doc/orbyte/NOTICE.
 LABEL org.opencontainers.image.title="nexus-backend" \
-      org.opencontainers.image.description="Nexus AI backend (api/worker/beat/migrate)"
+      org.opencontainers.image.description="Nexus AI backend (api/worker/beat/migrate)" \
+      org.opencontainers.image.licenses="Apache-2.0"
 
 # ORT_DISABLE_TELEMETRY: ONNX Runtime otherwise sends usage telemetry to Microsoft (observed in the
 # G2.6 review); Nexus processes make no outbound calls they do not intend.
@@ -62,6 +65,8 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY alembic.ini ./
 COPY migrations ./migrations
+# Orbyte's licence and the third-party notices (copies of the repository's LICENSE and NOTICE).
+COPY --chmod=0444 LICENSE NOTICE /usr/share/doc/orbyte/
 # Mount point of the embedding model cache volume (G2.3, ADR-0026). Owned by the runtime user, so
 # Docker seeds a fresh named volume with this ownership and the download job can write to it.
 # The image itself contains no model.
