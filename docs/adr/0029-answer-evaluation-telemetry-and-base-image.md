@@ -1,6 +1,6 @@
 # ADR-0029: Answer evaluation harness, ONNX Runtime telemetry, base image (task G2.6)
 
-- **Status:** Accepted (task G2.6).
+- **Status:** Accepted (task G2.6). Decision 3 (base image) superseded by ADR-0051.
 - **Date:** 2026-11-25
 - **Builds on:** ADR-0026, ADR-0027, ADR-0028.
 

@@ -2,7 +2,10 @@
 # One image, four roles: the entrypoint selects `api | worker | beat | migrate`.
 # Build context: ./backend   (docker build -f deploy/docker/backend.Dockerfile backend)
 
-ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+# Debian 13 (trixie). Debian 12 (bookworm) carried 27 HIGH/CRITICAL CVEs with no fix in that
+# release; trixie removes 20 of them (deploy/security/README.md). To go back, build with
+# --build-arg PYTHON_IMAGE=python:3.12-slim-bookworm; nothing else here depends on the release.
+ARG PYTHON_IMAGE=python:3.12-slim-trixie
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.9
 
 FROM ${UV_IMAGE} AS uv
@@ -41,13 +44,28 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ORT_DISABLE_TELEMETRY=1 \
     PATH=/opt/venv/bin:$PATH
 
-# Debian security updates. The python:3.12-slim-bookworm base lags behind Debian's security
-# archive: on 2026-12-05 it shipped libpam, libzstd1 and zlib1g with HIGH findings that already
-# had fixed packages (CVE-2025-6020, CVE-2026-124851, CVE-2026-85091), which fails the Trivy gate
-# in CI. Upgrading installed packages only: nothing new is installed and the lists are removed.
+# Debian security updates. The official Python base image lags behind Debian's security
+# archive: on 2026-12-05 the bookworm one shipped libpam, libzstd1 and zlib1g with HIGH findings
+# that already had fixed packages (CVE-2025-6020, CVE-2026-124851, CVE-2026-85091), which fails
+# the Trivy gate in CI. Upgrading installed packages only: nothing new is installed and the
+# lists are removed.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
+
+# No program in the image has to change user: every role runs as uid 10001, which has no password
+# and no login shell. The base image's setuid and setgid programs are therefore dead weight that a
+# process could use to gain privileges on a host that does not set no-new-privileges (several
+# util-linux CVEs are in setuid `mount`). The programs are named, not found by a sweep, so that a
+# new one is noticed: the build fails if a named file is missing or if any other regular file
+# still has either bit. Directories (/var/mail, /var/local) are left alone: on a directory the
+# bit only sets the group of new files.
+RUN chmod u-s,g-s \
+      /usr/bin/chage /usr/bin/chfn /usr/bin/chsh /usr/bin/expiry /usr/bin/gpasswd \
+      /usr/bin/mount /usr/bin/newgrp /usr/bin/passwd /usr/bin/su /usr/bin/umount \
+      /usr/sbin/unix_chkpwd \
+ && left="$(find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -print)" \
+ && if [ -n "$left" ]; then echo "setuid/setgid files not reviewed:" >&2; echo "$left" >&2; exit 1; fi
 
 # The base image's own pip is never used at runtime (the application runs from /opt/venv, which
 # has no pip) and carried known vulnerabilities in the G2.5 Trivy scan: remove it.

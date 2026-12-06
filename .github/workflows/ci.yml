@@ -172,6 +172,20 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+      # The step above fails on any CRITICAL or HIGH finding that has a fixed package and reads
+      # no exception file. This one also counts findings without a fix: each must be a reviewed,
+      # unexpired entry in deploy/security/trivy-exceptions.yaml (one CVE, named packages), so a
+      # new CVE fails here. The report lists the excepted findings as suppressed, with reasons.
+      - name: Vulnerability scan including unfixed findings (reviewed exceptions only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        env:
+          TRIVY_SHOW_SUPPRESSED: "true"
+        with:
+          image-ref: nexus-backend:dev
+          severity: CRITICAL,HIGH
+          ignore-unfixed: false
+          trivyignores: deploy/security/trivy-exceptions.yaml
+          exit-code: "1"
       # G2.3 (ADR-0026): the ingest-worker refuses to start without the verified embedding model,
       # so fill the cache volume first. The one-off job downloads the pinned files (about 64 MB,
       # public Hugging Face repository, no account) and verifies every size and SHA-256.

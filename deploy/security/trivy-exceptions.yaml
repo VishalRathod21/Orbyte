@@ -1,0 +1,284 @@
+# Reviewed exceptions for the image vulnerability scan that includes findings without a fix.
+# Format: Trivy ignore file (YAML). Explanation, review procedure and the table of dispositions:
+# deploy/security/README.md.
+#
+# Rules for this file (backend/tests/unit/test_security_exceptions.py enforces the mechanical ones):
+#   - one entry per CVE, limited to named Debian packages; no wildcard, no entry without packages,
+#     nothing but vulnerabilities;
+#   - every entry expires; after `expired_at` the finding fails the scan again;
+#   - the scan with a fix available (the first Trivy step in CI) does not read this file, so an
+#     excepted CVE fails CI as soon as Debian publishes a fixed package;
+#   - the owner reviews and re-approves every entry at each release.
+#
+# Reviewed 2026-12-06 against nexus-backend:orbyte-rc4 and orbyte-cloud-api:rc4 (Debian 13.8),
+# Trivy vulnerability database of 2026-12-06T01:12Z. All entries: severity HIGH, no fixed
+# package in Debian 13.
+vulnerabilities:
+  - id: CVE-2026-76642
+    purls:
+      - pkg:deb/debian/bsdutils
+      - pkg:deb/debian/libblkid1
+      - pkg:deb/debian/liblastlog2-2
+      - pkg:deb/debian/libmount1
+      - pkg:deb/debian/libsmartcols1
+      - pkg:deb/debian/libuuid1
+      - pkg:deb/debian/login
+      - pkg:deb/debian/mount
+      - pkg:deb/debian/util-linux
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: mitigated.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-76642
+
+      Source package: util-linux 2.41.5-0+deb13u1. Reported for: bsdutils 1:2.41.5-0+deb13u1;
+      libblkid1 2.41.5-0+deb13u1; liblastlog2-2 2.41.5-0+deb13u1; libmount1 2.41.5-0+deb13u1;
+      libsmartcols1 2.41.5-0+deb13u1; libuuid1 2.41.5-0+deb13u1; login
+      1:4.16.0-2+really2.41.5-0+deb13u1; mount 2.41.5-0+deb13u1; util-linux 2.41.5-0+deb13u1.
+
+      Reason: The flaw is in mount(8) when it runs setuid root for an unprivileged user
+      (privileged X-mount post-hooks run after a failed helper).
+
+      Evidence: /usr/bin/mount and /usr/bin/umount have mode 0755 in the image (the Dockerfile
+      clears the bit and the build fails if any regular file keeps setuid or setgid). Every
+      process runs as uid 10001 with no capabilities, so mount(8) and umount(8) refuse with
+      "must be superuser" (tested in the image). backend/src starts no external program (no
+      subprocess, os.system or Popen).
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-78409
+    purls:
+      - pkg:deb/debian/bsdutils
+      - pkg:deb/debian/libblkid1
+      - pkg:deb/debian/liblastlog2-2
+      - pkg:deb/debian/libmount1
+      - pkg:deb/debian/libsmartcols1
+      - pkg:deb/debian/libuuid1
+      - pkg:deb/debian/login
+      - pkg:deb/debian/mount
+      - pkg:deb/debian/util-linux
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: mitigated.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-78409
+
+      Source package: util-linux 2.41.5-0+deb13u1. Reported for: bsdutils 1:2.41.5-0+deb13u1;
+      libblkid1 2.41.5-0+deb13u1; liblastlog2-2 2.41.5-0+deb13u1; libmount1 2.41.5-0+deb13u1;
+      libsmartcols1 2.41.5-0+deb13u1; libuuid1 2.41.5-0+deb13u1; login
+      1:4.16.0-2+really2.41.5-0+deb13u1; mount 2.41.5-0+deb13u1; util-linux 2.41.5-0+deb13u1.
+
+      Reason: The flaw is in mount(8) when it runs setuid root for an unprivileged user
+      (X-mount.subdir resolution follows intermediate symlinks).
+
+      Evidence: /usr/bin/mount and /usr/bin/umount have mode 0755 in the image (the Dockerfile
+      clears the bit and the build fails if any regular file keeps setuid or setgid). Every
+      process runs as uid 10001 with no capabilities, so mount(8) and umount(8) refuse with
+      "must be superuser" (tested in the image). backend/src starts no external program (no
+      subprocess, os.system or Popen).
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-78410
+    purls:
+      - pkg:deb/debian/bsdutils
+      - pkg:deb/debian/libblkid1
+      - pkg:deb/debian/liblastlog2-2
+      - pkg:deb/debian/libmount1
+      - pkg:deb/debian/libsmartcols1
+      - pkg:deb/debian/libuuid1
+      - pkg:deb/debian/login
+      - pkg:deb/debian/mount
+      - pkg:deb/debian/util-linux
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: mitigated.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-78410
+
+      Source package: util-linux 2.41.5-0+deb13u1. Reported for: bsdutils 1:2.41.5-0+deb13u1;
+      libblkid1 2.41.5-0+deb13u1; liblastlog2-2 2.41.5-0+deb13u1; libmount1 2.41.5-0+deb13u1;
+      libsmartcols1 2.41.5-0+deb13u1; libuuid1 2.41.5-0+deb13u1; login
+      1:4.16.0-2+really2.41.5-0+deb13u1; mount 2.41.5-0+deb13u1; util-linux 2.41.5-0+deb13u1.
+
+      Reason: The flaw is in mount(8) when it runs setuid root for an unprivileged user
+      (restricted bind mounts do not pin the source).
+
+      Evidence: /usr/bin/mount and /usr/bin/umount have mode 0755 in the image (the Dockerfile
+      clears the bit and the build fails if any regular file keeps setuid or setgid). Every
+      process runs as uid 10001 with no capabilities, so mount(8) and umount(8) refuse with
+      "must be superuser" (tested in the image). backend/src starts no external program (no
+      subprocess, os.system or Popen).
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-78408
+    purls:
+      - pkg:deb/debian/bsdutils
+      - pkg:deb/debian/libblkid1
+      - pkg:deb/debian/liblastlog2-2
+      - pkg:deb/debian/libmount1
+      - pkg:deb/debian/libsmartcols1
+      - pkg:deb/debian/libuuid1
+      - pkg:deb/debian/login
+      - pkg:deb/debian/mount
+      - pkg:deb/debian/util-linux
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: not reachable.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-78408
+
+      Source package: util-linux 2.41.5-0+deb13u1. Reported for: bsdutils 1:2.41.5-0+deb13u1;
+      libblkid1 2.41.5-0+deb13u1; liblastlog2-2 2.41.5-0+deb13u1; libmount1 2.41.5-0+deb13u1;
+      libsmartcols1 2.41.5-0+deb13u1; libuuid1 2.41.5-0+deb13u1; login
+      1:4.16.0-2+really2.41.5-0+deb13u1; mount 2.41.5-0+deb13u1; util-linux 2.41.5-0+deb13u1.
+
+      Reason: The flaw needs a privileged process to run `nsenter --join-cgroup`. Nothing in the
+      image runs nsenter and nothing runs as root.
+
+      Evidence: /usr/bin/nsenter is mode 0755 (never was setuid); as uid 10001 it fails with
+      "Operation not permitted". No process in the containers has uid 0 or any capability.
+      backend/src starts no external program.
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-54369
+    purls:
+      - pkg:deb/debian/libacl1
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: not reachable.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-54369
+
+      Source package: acl 2.3.2-2. Reported for: libacl1 2.3.2-2+b1.
+
+      Reason: The flaw is in libacl's path-based functions following symlinks, exploitable when a
+      privileged program applies ACLs in a directory an attacker controls.
+
+      Evidence: libacl is linked only by cp, install, mv, sed, tar, useradd and usermod; no Orbyte
+      process maps it (all /proc/*/maps of the API, ingest worker and worker), none of those
+      programs is run by Orbyte, and nothing runs as root.
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2025-69720
+    purls:
+      - pkg:deb/debian/libncursesw6
+      - pkg:deb/debian/libtinfo6
+      - pkg:deb/debian/ncurses-base
+      - pkg:deb/debian/ncurses-bin
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: not reachable.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2025-69720
+
+      Source package: ncurses 6.5+20250216-2. Reported for: libncursesw6 6.5+20250216-2; libtinfo6
+      6.5+20250216-2; ncurses-base 6.5+20250216-2; ncurses-bin 6.5+20250216-2.
+
+      Reason: The flaw is a buffer overflow when ncurses reads a crafted terminal description; it
+      needs a local user who makes a terminal program load it.
+
+      Evidence: no Orbyte process maps libncursesw or libtinfo; backend/src imports neither curses
+      nor readline; the containers have no terminal and the ncurses programs (tic, infocmp, tput)
+      are never run.
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-119373
+    purls:
+      - pkg:deb/debian/libsqlite3-0
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: not reachable.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-119373
+
+      Source package: sqlite3 3.46.1-7+deb13u2. Reported for: libsqlite3-0 3.46.1-7+deb13u2.
+
+      Reason: The flaw is a heap overflow in the FTS5 extension; it needs attacker-controlled SQL
+      or an attacker-supplied database file.
+
+      Evidence: libsqlite3 is mapped only because qdrant-client imports Python's sqlite3 module
+      for its local mode. backend/src never names sqlite and builds only remote clients
+      (AsyncQdrantClient with a URL), so no SQLite database is opened and no SQL reaches the
+      library.
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-119374
+    purls:
+      - pkg:deb/debian/libsqlite3-0
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: not reachable.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-119374
+
+      Source package: sqlite3 3.46.1-7+deb13u2. Reported for: libsqlite3-0 3.46.1-7+deb13u2.
+
+      Reason: The flaw needs a corrupted FTS5 index inside a database file that the process opens.
+
+      Evidence: as for CVE-2026-119373: no SQLite database is ever opened by an Orbyte process.
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-119379
+    purls:
+      - pkg:deb/debian/libsqlite3-0
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: not reachable.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-119379
+
+      Source package: sqlite3 3.46.1-7+deb13u2. Reported for: libsqlite3-0 3.46.1-7+deb13u2.
+
+      Reason: The flaw needs a crafted changeset passed to the session extension.
+
+      Evidence: as for CVE-2026-119373; nothing in the image calls the session extension.
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-16742
+    purls:
+      - pkg:deb/debian/libsystemd0
+      - pkg:deb/debian/libudev1
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: not applicable.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-16742
+
+      Source package: systemd 257.13-1~deb13u1. Reported for: libsystemd0 257.13-1~deb13u1;
+      libudev1 257.13-1~deb13u1.
+
+      Reason: The flaw is in the systemd-homed daemon. The image contains only the libsystemd0 and
+      libudev1 libraries, which the scanner reports because they share the source package.
+
+      Evidence: systemd-homed, systemd-homework and homectl are absent from the image; no systemd
+      runs in the containers; no Orbyte process maps libsystemd or libudev.
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.
+  - id: CVE-2026-9538
+    purls:
+      - pkg:deb/debian/perl-base
+    expired_at: 2027-03-06
+    statement: >-
+      Disposition: not applicable.
+
+      Severity: HIGH. Reference: https://avd.aquasec.com/nvd/cve-2026-9538
+
+      Source package: perl 5.40.1-6+deb13u1. Reported for: perl-base 5.40.1-6+deb13u1.
+
+      Reason: The flaw is in the Archive::Tar module. perl-base does not contain that module; the
+      scanner reports it because of the shared source package.
+
+      Evidence: no Archive/Tar file exists anywhere in the image; Orbyte never runs perl.
+
+      Reviewed: 2026-12-06. Review again at every release, when the package version changes, and
+      before the expiry date; the owner must re-approve.

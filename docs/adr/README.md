@@ -32,7 +32,7 @@ supersedes the old one (and mark the old one `Superseded by ADR-XXXX`).
 | [0026](0026-local-cpu-embeddings-fastembed.md) | Local CPU embeddings: pinned bge-small-en-v1.5 via FastEmbed, offline runtime, dedicated ingest-worker | Accepted (G2.3) |
 | [0027](0027-grounded-document-question-answering.md) | Grounded document question answering: `/v1/rag/query`, untrusted-context prompt, gateway-only answers, privacy-first | Accepted (G2.4) |
 | [0028](0028-rag-evaluation-and-retrieval-threshold.md) | RAG evaluation through the production path; retrieval score threshold kept at 0 | Accepted (G2.5) |
-| [0029](0029-answer-evaluation-telemetry-and-base-image.md) | Deterministic answer-evaluation harness; ONNX Runtime telemetry disabled; base image decision | Accepted (G2.6) |
+| [0029](0029-answer-evaluation-telemetry-and-base-image.md) | Deterministic answer-evaluation harness; ONNX Runtime telemetry disabled; base image decision | Accepted (G2.6); base image decision superseded by ADR-0051 |
 | [0030](0030-local-ollama-provider.md) | Local LLM inference through Ollama: local-only address, no fallback, isolated `llm_net`; prompt v3 | Accepted (G2.7) |
 | [0031](0031-source-screening-and-answer-validation.md) | Source screening (withheld instruction-like text, superseded marks) and answer validation; adversarial evaluation | Accepted (G2.8) |
 | [0032](0032-reindex-recovery.md) | Re-index recovery from canonical PostgreSQL chunks: per-document task, workspace-wide trigger for owners/admins, index status | Accepted (G2.9) |
@@ -48,6 +48,7 @@ supersedes the old one (and mark the old one `Superseded by ADR-XXXX`).
 | [0042](0042-conversations-and-streaming.md) | Saved, per-user conversations (migration 0022) with a database-enforced message order and one answer at a time; streamed answers (SSE) with cancellation on disconnect | Accepted (Phase 3) |
 | [0043](0043-observability-metrics-and-trace-correlation.md) | Prometheus-format metrics (no tenant labels, token-protected `/metrics`) and W3C trace correlation across API and workers, without new dependencies; span export left open | Accepted (Phase 4) |
 | [0044](0044-agent-runtime.md) | Agent runtime: bounded graph executor (no LangGraph yet), durable runs with a database-enforced lifecycle, `task.agent_run` through the gateway's system path, a dedicated agent-worker | Accepted (Phase 5) |
+| [0051](0051-debian-13-base-setuid-and-scan-exceptions.md) | Debian 13 base image for the backend images, setuid and setgid cleared from named programs, a second scan that includes unfixed findings with reviewed, expiring exceptions | Accepted |
 | [0050](0050-read-only-cloud-demo.md) | A read-only cloud demo as a separate hosting profile: an edge worker with the web container's contract, visitors through the invitation flow, the API behind an edge key, the schema transferred to a database without a superuser | Accepted (rehearsed locally, not deployed) |
 | [0049](0049-api-compatibility-and-developer-access.md) | `/v1` additive-only compatibility, API-key route classes, generated reference with drift tests, single-file Python client | Accepted (Phase 10) |
 | [0048](0048-admin-overview-and-policies.md) | Admin overview (counts only), `agents_enabled` / `tools_enabled` workspace switches, usage in Activity; retention left to the owner | Accepted (Phase 9) |

@@ -210,6 +210,10 @@ within the caller's request under RLS, so no new system purpose was needed.
 
 ## Debian 13 (trixie) review (no migration in G2.8)
 
+> **Update, 2026-12-06:** the migration was made as its own change, with the checks listed
+> below. See [ADR-0051](adr/0051-debian-13-base-setuid-and-scan-exceptions.md) and
+> `deploy/security/README.md`. The rest of this section is the earlier review, unchanged.
+
 - **Evidence so far (G2.6):**
   - The newest `python:3.12-slim-bookworm` has 2 critical, 99 high and 148 medium OS findings,
     none fixable. `python:3.12-slim-trixie` has 0 critical, 53 high and 76 medium.
