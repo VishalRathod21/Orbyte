@@ -356,7 +356,13 @@ def test_the_examples_and_the_host_blueprint_name_exactly_the_reviewed_settings(
     assert not [name for name in reviewed if preflight.INFERENCE_NAME.search(name)]
     assert names(CLOUD / "api.env.example") == reviewed
     assert names(CLOUD / "pages.env.example") == set(preflight.PAGES_REQUIRED)
+    assert names(CLOUD / "vercel.env.example") == set(preflight.PAGES_REQUIRED)
     blueprint = (CLOUD / "render.yaml").read_text(encoding="utf-8")
+    root_blueprint = (REPO / "render.yaml").read_text(encoding="utf-8")
+    assert (
+        root_blueprint[root_blueprint.index("services:") :]
+        == blueprint[blueprint.index("services:") :]
+    )
     keys = {line.split("key:", 1)[1].strip() for line in blueprint.splitlines() if "- key:" in line}
     assert keys == reviewed
     assert not [key for key in keys if preflight.INFERENCE_NAME.search(key)]
@@ -372,6 +378,18 @@ def test_the_examples_and_the_host_blueprint_name_exactly_the_reviewed_settings(
         assert line in blueprint, line
     assert "ssl_cert_reqs=required" in blueprint
     assert "plan: free" in blueprint
+
+
+def test_site_env_flag_is_accepted_alongside_pages_env(
+    preflight: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api_file, site_file = tmp_path / "api.env", tmp_path / "vercel.env"
+    api_file.write_text("".join(f"{k}={v}\n" for k, v in GOOD_API.items()), encoding="utf-8")
+    site_file.write_text("".join(f"{k}={v}\n" for k, v in GOOD_PAGES.items()), encoding="utf-8")
+    code = preflight.main(["--api-env", str(api_file), "--site-env", str(site_file)])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "every rule holds" in out
 
 
 def test_the_summary_reports_retrieval_only_and_an_unreadable_file_is_refused(

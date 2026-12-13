@@ -348,7 +348,14 @@ def run(api_file: Path, pages_file: Path, *, seeding: bool) -> Report:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--api-env", required=True, type=Path, help="the API's settings file")
-    parser.add_argument("--pages-env", required=True, type=Path, help="the site's settings file")
+    parser.add_argument(
+        "--site-env",
+        "--pages-env",
+        dest="pages_env",
+        required=True,
+        type=Path,
+        help="the site's settings file",
+    )
     parser.add_argument("--seeding", action="store_true", help="accept sign-up switched on")
     args = parser.parse_args(argv)
     report = run(args.api_env, args.pages_env, seeding=args.seeding)

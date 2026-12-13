@@ -233,10 +233,12 @@ jobs:
         run: npm run openapi:check
       - name: Unit and integration tests (Vitest)
         run: npm test
-      # The edge worker of the read-only cloud demo (deploy/cloud-demo): no dependencies, run
+      # The edge handlers of the read-only cloud demo (deploy/cloud-demo): no dependencies, run
       # with Node's own test runner against a fake API.
-      - name: Cloud demo edge worker tests
-        run: node --test ../deploy/cloud-demo/pages/worker.test.mjs
+      - name: Cloud demo edge tests (Vercel and Cloudflare Pages)
+        run: |
+          node --test ../deploy/cloud-demo/pages/worker.test.mjs
+          node --test ../deploy/cloud-demo/vercel/edge.test.mjs
       - name: Typecheck and production build
         run: npm run build
       # Fails on: initial JS over budget, an oversized chunk, a cycle between chunks, a data: URI

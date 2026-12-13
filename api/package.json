@@ -1,0 +1,7 @@
+{
+  "name": "orbyte-vercel-edge",
+  "private": true,
+  "type": "module",
+  "description": "Marks api/edge.js as an ES module for Vercel Node.js functions and local tests."
+}
+

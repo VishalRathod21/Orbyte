@@ -171,7 +171,27 @@ changes nothing, checks the workspace, and its task traffic counts as use.
 Sources: render.com/docs/free, /docs/docker, /docs/health-checks, /docs/deploys,
 /docs/build-pipeline, /docs/blueprint-spec.
 
-### 3.6 Cloudflare Pages (the site)
+### 3.6 Vercel (the site) — or Cloudflare Pages
+
+**Vercel (recommended):**
+
+- Import this repository as a new Vercel project with **Root Directory** `.` (repository root).
+  The root `vercel.json` sets `installCommand`, `buildCommand` (`npm run build && npm run size`
+  and `deploy/cloud-demo/vercel/assemble.mjs`), `outputDirectory` (`frontend/dist`), static
+  security headers, and rewrites to `api/edge.js`.
+- In Vercel **Project Settings → Environment Variables** (Production), add the six values from
+  `deploy/cloud-demo/vercel.env.example`; mark `ORBYTE_DEMO_HOST_PASSWORD` and `ORBYTE_EDGE_KEY`
+  as sensitive. Set them before the first deployment.
+- Then set `NEXUS_AUTH_ALLOWED_ORIGINS` on the Render API to your Vercel origin
+  (`https://<your-project>.vercel.app`, no trailing slash) and redeploy the Render service.
+
+| Vercel Hobby plan | Value |
+|---|---|
+| Execution (`maxDuration`) | `vercel.json` sets `120` s on `api/edge.js` (covers Render's ~1-minute cold wake-up and SSE streaming; Hobby limit is 300 s with Fluid Compute) |
+| Invocations | 1,000,000 / month; static `/assets/*` are served directly from CDN without invoking `api/edge.js` |
+| Static headers | Set in `vercel.json` for `/assets/*`, `/demo/*`, `/licenses/*`, and root static files; dynamic CSP style nonces are set per response by `api/edge.js` |
+
+**Alternative — Cloudflare Pages:**
 
 - New Pages project on this repository. Build command
   `cd frontend && npm ci && npm run build && node ../deploy/cloud-demo/pages/assemble.mjs dist`,
@@ -189,7 +209,7 @@ Sources: render.com/docs/free, /docs/docker, /docs/health-checks, /docs/deploys,
 | `_headers` | not applied to worker responses: the worker sets every header itself |
 | Card | not stated |
 
-Sources: developers.cloudflare.com/pages/functions/pricing/, /workers/platform/limits/,
+Sources: vercel.com/docs/functions/limitations, vercel.com/docs/project-configuration; developers.cloudflare.com/pages/functions/pricing/, /workers/platform/limits/,
 /pages/functions/advanced-mode/, /pages/configuration/headers/, /pages/platform/limits/.
 
 ### 3.7 Backblaze B2 (sample files)
@@ -227,7 +247,7 @@ store needs comes from `verify_demo.mjs`, run from any machine.
 
 ## 4. Every setting
 
-Check your two files with `python deploy/cloud-demo/preflight.py --api-env … --pages-env …`.
+Check your two files with `python deploy/cloud-demo/preflight.py --api-env … --site-env …`.
 It prints names only, never values, and refuses any name not listed here.
 
 ### 4.1 The API (Render)
@@ -260,7 +280,7 @@ Never set on the API: any model setting, `NEXUS_DATABASE_MIGRATION_URL`,
 that replaces the certificate authorities or switches verification off (`PGSSLROOTCERT`,
 `PGSSLMODE`, `SSL_CERT_FILE`, `AWS_CA_BUNDLE` and similar). `preflight.py` refuses them.
 
-### 4.2 The site (Cloudflare Pages)
+### 4.2 The site (Vercel or Cloudflare Pages)
 
 | Name | Secret | Value |
 |---|---|---|

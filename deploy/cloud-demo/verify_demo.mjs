@@ -1,6 +1,6 @@
 // Checks a running Orbyte public demo from the outside, as a visitor would use it:
 //
-//   node deploy/cloud-demo/verify_demo.mjs https://<your-site>.pages.dev
+//   node deploy/cloud-demo/verify_demo.mjs https://<your-site>.vercel.app
 //
 // It starts one visitor session (creating one visitor account), asks one question and tries
 // the things a visitor must not be able to do. It changes nothing else. Exit status 0 means

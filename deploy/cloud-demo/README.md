@@ -12,7 +12,7 @@ Section 7 lists exactly what has and has not been validated.
 
 ```mermaid
 flowchart LR
-    V([Visitor's browser]) -->|one origin, HTTPS| W["Cloudflare Pages<br/>static app + worker<br/>(pages/_worker.js)"]
+    V([Visitor's browser]) -->|one origin, HTTPS| W["Vercel (or Cloudflare Pages)<br/>static app + edge proxy<br/>(api/edge.js)"]
     W -->|"/v1/*, /readyz<br/>edge key + visitor address"| A["API only<br/>free container host<br/>(api.Dockerfile)"]
     A --> P[(PostgreSQL<br/>managed, no superuser)]
     A --> Q[(Qdrant<br/>read-only key)]
@@ -24,7 +24,7 @@ flowchart LR
 
 | Part | Here | Standard installation |
 |---|---|---|
-| Edge | a Pages worker with the same headers, CSP nonce and same-origin proxy | the `web` container (nginx) |
+| Edge | Vercel serverless function (`api/edge.js`) or Pages worker with the same headers, CSP nonce and same-origin proxy | the `web` container (nginx) |
 | API | the same code, alone, with the embedding model built into its image | plus five workers and a scheduler |
 | Workers, scheduler | **none.** Run once from a laptop to ingest the samples | always on |
 | Model | **none: retrieved passages only** (section 2, "Answers") | local model server |
@@ -97,15 +97,18 @@ provider.
 
 | File | Purpose |
 |---|---|
-| `pages/_worker.js` | the edge: proxy, headers and CSP nonce, read-only rules, visitor entry |
+| `../../vercel.json`, `../../api/edge.js` | Vercel deployment config and edge proxy function |
+| `vercel/assemble.mjs`, `vercel/edge.test.mjs` | prepares `frontend/dist` + `api/_shell.html` for Vercel; unit tests (`node --test deploy/cloud-demo/vercel/`) |
+| `vercel.env.example` | the settings of the site on Vercel |
+| `pages/_worker.js` | shared edge worker policy (`createWorker`): proxy, headers and CSP nonce, read-only rules, visitor entry |
 | `pages/static/` | `_routes.json`, `_headers` (for `/assets/*`), `try-demo.css` |
-| `pages/assemble.mjs` | copies those into a finished `frontend/dist` |
+| `pages/assemble.mjs` | copies those into a finished `frontend/dist` for Cloudflare Pages |
 | `pages/local-server.mjs` | runs the worker on this machine (rehearsal, tests) |
-| `pages/worker.test.mjs` | 20 tests: `node --test deploy/cloud-demo/pages/worker.test.mjs` |
-| `pages.env.example`, `api.env.example` | the settings of the site and of the API |
+| `pages/worker.test.mjs` | 21 tests: `node --test deploy/cloud-demo/pages/worker.test.mjs` |
+| `pages.env.example`, `api.env.example` | the settings of the site (Pages) and of the API (Render) |
 | `preflight.py` | checks both settings files before anything is entered at a provider; fails closed |
 | `SETUP.md` | provider checklist, every setting described, free-plan limits with sources |
-| `api.Dockerfile`, `render.yaml` | the API image and its host settings |
+| `api.Dockerfile`, `render.yaml`, `../../render.yaml` | the API image and its Render Blueprint settings |
 | `models.example.toml` | a model route, **unused**: kept for a future approved route |
 | `../postgres/bootstrap-managed.sql`, `-finish.sql` | database roles without a superuser |
 | `transfer_schema.py` | moves a migrated, empty schema to the managed database |
@@ -144,7 +147,7 @@ Nothing here has been done. Each step that touches a provider needs the owner.
    every setting, and the limits of the free plans. Run `preflight.py` on your two settings
    files before step 5 and again before step 8.
 1. **Accounts** (no card): PostgreSQL (choose version 16), Qdrant, Redis, RabbitMQ, object
-   storage, container host, Cloudflare. No model provider.
+   storage, Render, Vercel. No model provider.
 2. **Secrets** on a laptop, outside the repository: `uv run --project backend python
    scripts/generate_env.py --output <folder>/secrets.env` gives the CSRF secret and the JWT key.
    Generate the edge key and the two demo passwords separately (32+ random bytes each).
@@ -158,9 +161,13 @@ Nothing here has been done. Each step that touches a provider needs the owner.
    vector key, and `nexus worker --queues=default,evals`; both with
    `PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt`, or they refuse the database), run `seed_demo.py --signup`, stop the
    workers, set `NEXUS_SIGNUP_ENABLED=false` on the API and redeploy it.
-7. **Site**: a Pages project on this repository; build command
-   `cd frontend && npm ci && npm run build && node ../deploy/cloud-demo/pages/assemble.mjs dist`,
-   output directory `frontend/dist`; settings from `pages.env.example`.
+7. **Site (Vercel)**: import this repository on Vercel (Root Directory `.`). `vercel.json`
+   automatically installs `frontend/`, runs `npm run build && npm run size`, and runs
+   `deploy/cloud-demo/vercel/assemble.mjs` to wire `api/edge.js` and `api/_shell.html`. Add the
+   six Environment Variables from `vercel.env.example` in Vercel Project Settings, then set
+   `NEXUS_AUTH_ALLOWED_ORIGINS` on Render to the Vercel `https://…` URL and redeploy Render.
+   (Alternatively, for Cloudflare Pages, use `deploy/cloud-demo/pages/assemble.mjs dist` and
+   `pages.env.example`.)
 8. **Verify from outside**: `node deploy/cloud-demo/verify_demo.mjs https://<site>` with
    `ORBYTE_VERIFY_API_URL=https://<api>`. Every check (48) must pass before the link is
    published.
