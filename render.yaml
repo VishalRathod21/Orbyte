@@ -84,4 +84,3 @@ services:
       # No model settings on purpose: the demo serves retrieved passages only. The one approved
       # model (Llama 3.2 3B) is not offered by any free provider (SETUP.md, "Answers");
       # preflight.py refuses a settings file that configures a model route.
-

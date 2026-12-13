@@ -8,6 +8,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 STANDARD = REPO / "deploy" / "docker" / "backend.Dockerfile"
 CLOUD = REPO / "deploy" / "cloud-demo" / "api.Dockerfile"
+ROOT_DOCKERFILE = REPO / "Dockerfile"
 
 
 def test_the_cloud_api_image_is_the_standard_image_plus_additions() -> None:
@@ -114,6 +115,33 @@ def test_the_cloud_image_verifies_the_database_certificate_and_nothing_else_chan
         standard.index("ARG PYTHON_IMAGE=") : standard.index("# Non-root; compatible with")
     ]
     assert "PGSSL" not in shared
+
+
+def test_the_root_dockerfile_mirrors_the_cloud_api_image() -> None:
+    """The repository-root Dockerfile uses context `.` (default for manual Render services) and
+    must stay identical to deploy/cloud-demo/api.Dockerfile except for its backend/ COPY prefix."""
+    cloud = CLOUD.read_text(encoding="utf-8")
+    root = ROOT_DOCKERFILE.read_text(encoding="utf-8")
+    normalized = (
+        root.replace(
+            "# Root-context mirror of deploy/cloud-demo/api.Dockerfile (context: .).\n"
+            "# Kept in sync with deploy/cloud-demo/api.Dockerfile by test_cloud_demo_files.py.",
+            "# Build context: ./backend   "
+            "(docker build -f deploy/cloud-demo/api.Dockerfile backend)",
+        )
+        .replace(
+            "COPY backend/pyproject.toml backend/uv.lock backend/README.md ./",
+            "COPY pyproject.toml uv.lock README.md ./",
+        )
+        .replace("COPY backend/src ./src", "COPY src ./src")
+        .replace("COPY backend/alembic.ini ./", "COPY alembic.ini ./")
+        .replace("COPY backend/migrations ./migrations", "COPY migrations ./migrations")
+        .replace(
+            "COPY --chmod=0444 backend/LICENSE backend/NOTICE /usr/share/doc/orbyte/",
+            "COPY --chmod=0444 LICENSE NOTICE /usr/share/doc/orbyte/",
+        )
+    )
+    assert normalized == cloud
 
 
 def test_no_shipped_profile_other_than_the_cloud_demo_sets_database_tls() -> None:

@@ -15,6 +15,7 @@ README = REPO / "deploy" / "security" / "README.md"
 DOCKERFILES = [
     REPO / "deploy" / "docker" / "backend.Dockerfile",
     REPO / "deploy" / "cloud-demo" / "api.Dockerfile",
+    REPO / "Dockerfile",
 ]
 CI = REPO / ".github" / "workflows" / "ci.yml"
 
