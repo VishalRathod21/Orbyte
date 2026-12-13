@@ -22,6 +22,11 @@ def _is_not_found(exc: ClientError) -> bool:
     return str(exc.response.get("Error", {}).get("Code")) in _NOT_FOUND_CODES
 
 
+def _drop_expect_header(request: Any, **_kwargs: Any) -> None:
+    """Send PUT bodies directly instead of waiting on ``Expect: 100-continue`` (Backblaze B2)."""
+    request.headers.pop("Expect", None)
+
+
 class HostnameVerifyingSession(AIOHTTPSession):  # type: ignore[misc]
     """aiobotocore's aiohttp session with TLS host-name verification enforced (finding F-6).
 
@@ -115,6 +120,7 @@ class S3ObjectStorage:
                     "s3", endpoint_url=self._endpoint_url, config=self._boto_config
                 )
             )
+            self._client.meta.events.register("before-send.s3.*", _drop_expect_header)
             self._presign_client = await stack.enter_async_context(
                 self._session.client(
                     "s3", endpoint_url=self._public_endpoint_url, config=self._boto_config

@@ -52,3 +52,14 @@ async def test_s3_presign_uses_public_endpoint_without_network() -> None:
     assert url.startswith("http://localhost:9000/nexus-test/tenants/t1/doc?")
     assert "X-Amz-Expires=60" in url
     assert "X-Amz-Signature=" in url
+
+
+async def test_s3_client_strips_expect_100_continue() -> None:
+    """Backblaze B2 stalls on botocore's default ``Expect: 100-continue`` header."""
+    from types import SimpleNamespace
+
+    async with S3ObjectStorage.from_settings(build_settings()) as storage:
+        req = SimpleNamespace(headers={"Content-Type": "text/plain", "Expect": "100-continue"})
+        await storage._require_client().meta.events.emit("before-send.s3.PutObject", request=req)
+    assert "Expect" not in req.headers
+    assert req.headers["Content-Type"] == "text/plain"
