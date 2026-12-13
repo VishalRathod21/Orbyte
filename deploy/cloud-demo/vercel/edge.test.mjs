@@ -114,13 +114,14 @@ after(async () => {
   if (api.server) await new Promise((done) => api.server.close(done));
 });
 
-test("vercel.json wires frontend build, static security headers and catch-all rewrite", async () => {
+test("vercel.json wires frontend build, static security headers and catch-all route", async () => {
   const config = JSON.parse(await readFile(join(repo, "vercel.json"), "utf8"));
   assert.equal(config.outputDirectory, "frontend/dist");
   assert.equal(config.functions["api/edge.js"].includeFiles, "api/_shell.html");
   assert.ok(config.functions["api/edge.js"].maxDuration >= 100);
-  assert.deepEqual(config.rewrites, [
-    { source: "/(.*)", destination: "/api/edge?__orbyte_edge_path=/$1" },
+  assert.deepEqual(config.routes.slice(-2), [
+    { handle: "filesystem" },
+    { src: "/(.*)", dest: "/api/edge?__orbyte_edge_path=/$1" },
   ]);
 
   const template = (name) => readFile(join(repo, "deploy", "web", "templates", name), "utf8");
@@ -128,13 +129,21 @@ test("vercel.json wires frontend build, static security headers and catch-all re
   const common = await template("headers-common.inc.template");
   const expectedCommon = [...common.matchAll(/add_header (\S+) "([^"]+)" always;/g)];
 
-  assert.equal(config.headers.length, 2);
-  for (const rule of config.headers) {
-    const map = Object.fromEntries(rule.headers.map((h) => [h.key, h.value]));
+  const headerRoutes = config.routes.slice(0, -2);
+  assert.equal(headerRoutes.length, 2);
+  for (const rule of headerRoutes) {
+    assert.equal(rule.continue, true, rule.src);
     for (const [, name, value] of expectedCommon) {
-      assert.equal(map[name], value, `${rule.source} -> ${name}`);
+      assert.equal(rule.headers[name], value, `${rule.src} -> ${name}`);
     }
-    assert.equal(map["Content-Security-Policy"], appPolicy, rule.source);
+    assert.equal(rule.headers["Content-Security-Policy"], appPolicy, rule.src);
+    assert.deepEqual(rule.transforms, [
+      {
+        type: "response.headers",
+        op: "delete",
+        target: { key: "Access-Control-Allow-Origin" },
+      },
+    ]);
   }
 });
 
