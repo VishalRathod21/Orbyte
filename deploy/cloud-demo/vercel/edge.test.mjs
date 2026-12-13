@@ -233,6 +233,26 @@ test("read-only rules, SSE streaming and visitor session work through Vercel rew
   assert.equal(api.seen[0].headers["x-nexus-edge-client"], "198.51.100.77");
 });
 
+test("falls back to process.env when Vercel passes a non-env context object", async () => {
+  const prev = {};
+  const injected = baseEnv();
+  for (const [k, v] of Object.entries(injected)) {
+    prev[k] = process.env[k];
+    process.env[k] = v;
+  }
+  try {
+    const req = new Request("https://orbyte-demo.vercel.app/api/edge?__orbyte_edge_path=/readyz");
+    const res = await edge.fetch(req, { waitUntil() {} });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { status: "ready" });
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
 test("vercel/assemble.mjs moves index.html out of dist into api/_shell.html and copies try-demo.css", async () => {
   const work = await mkdtemp(join(tmpdir(), "orbyte-vercel-assemble-"));
   const dist = join(work, "dist");

@@ -37,6 +37,24 @@ function resolveVercelUrl(request) {
   return url;
 }
 
+const ENV_KEYS = [
+  "ORBYTE_API_ORIGIN",
+  "ORBYTE_EDGE_KEY",
+  "ORBYTE_DEMO_TENANT_SLUG",
+  "ORBYTE_DEMO_HOST_EMAIL",
+  "ORBYTE_DEMO_HOST_PASSWORD",
+  "ORBYTE_DEMO_GUEST_EMAIL_DOMAIN",
+];
+
+function resolveEnv(secondArg) {
+  // Vercel invokes Web `fetch(request, context)` with a context object while env vars live on
+  // `process.env`; unit tests pass an explicit `env` record as the second argument.
+  if (secondArg && ENV_KEYS.some((key) => typeof secondArg[key] === "string")) {
+    return secondArg;
+  }
+  return process.env;
+}
+
 export function createVercelEdge(options = {}) {
   let cachedShell = null;
   const shellUrl = options.shellUrl ?? DEFAULT_SHELL_URL;
@@ -60,8 +78,8 @@ export function createVercelEdge(options = {}) {
   });
 
   return {
-    fetch(request, env) {
-      return worker.fetch(request, env ?? process.env);
+    fetch(request, envOrContext) {
+      return worker.fetch(request, resolveEnv(envOrContext));
     },
   };
 }
